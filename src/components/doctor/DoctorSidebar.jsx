@@ -32,9 +32,9 @@ export default function DoctorSidebar({ isOpen, onClose, unreadCount = 0 }) {
     { label: 'Settings', to: '/doctor/settings', icon: Settings },
   ]
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  const handleLogout = async () => {
+    await logout()
+    navigate('/login', { replace: true })
   }
 
   return (

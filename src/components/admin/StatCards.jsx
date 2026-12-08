@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../../config.js'
 import { Users, UserPlus, Calendar, Activity, TrendingUp, AlertCircle } from 'lucide-react'
@@ -8,15 +8,16 @@ export default function StatCards({ refreshTrigger }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
+  const fetchStats = useCallback((signal) => {
     setLoading(true)
     setError(null)
 
     axios
-      .get(`${API_BASE_URL}/api/admin/dashboard/stats`, { signal: controller.signal })
+      .get(`${API_BASE_URL}/api/admin/dashboard/stats`, signal ? { signal } : {})
       .then((res) => {
-        setStats(res.data)
+        if (res.data && typeof res.data === 'object') {
+          setStats(res.data)
+        }
         setLoading(false)
       })
       .catch((err) => {
@@ -25,11 +26,16 @@ export default function StatCards({ refreshTrigger }) {
         setError('Unable to load metrics')
         setLoading(false)
       })
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchStats(controller.signal)
 
     return () => {
       controller.abort()
     }
-  }, [refreshTrigger])
+  }, [refreshTrigger, fetchStats])
 
   const cards = [
     {
@@ -94,7 +100,7 @@ export default function StatCards({ refreshTrigger }) {
       <div className="alert alert-warning rounded-4 shadow-sm mb-4 d-flex align-items-center gap-2">
         <AlertCircle size={18} className="text-warning-emphasis" />
         <span>{error}. Displaying latest cached metrics.</span>
-        <button className="btn btn-sm btn-outline-dark ms-auto rounded-pill" onClick={fetchStats}>
+        <button type="button" className="btn btn-sm btn-outline-dark ms-auto rounded-pill" onClick={() => fetchStats()}>
           Retry
         </button>
       </div>

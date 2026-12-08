@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
 import ProtectedRoute from './components/auth/ProtectedRoute.jsx'
 import PublicRoute from './components/auth/PublicRoute.jsx'
+import ErrorBoundary from './components/auth/ErrorBoundary.jsx'
 import PortalHub from './pages/auth/PortalHub.jsx'
 import AdminLogin from './pages/auth/AdminLogin.jsx'
 import DoctorLogin from './pages/auth/DoctorLogin.jsx'
@@ -72,8 +73,9 @@ export default function App() {
   const [globalSearch, setGlobalSearch] = useState('')
 
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ErrorBoundary>
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           {/* Root Redirect */}
           <Route path="/" element={<RootRedirect />} />
@@ -181,5 +183,6 @@ export default function App() {
         </Routes>
       </BrowserRouter>
     </AuthProvider>
+    </ErrorBoundary>
   )
 }

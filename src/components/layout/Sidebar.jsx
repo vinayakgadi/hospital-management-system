@@ -30,9 +30,9 @@ export default function Sidebar({ isOpen, onClose }) {
     { label: 'Settings', to: '/admin/settings', icon: Settings },
   ]
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  const handleLogout = async () => {
+    await logout()
+    navigate('/login', { replace: true })
   }
 
   return (

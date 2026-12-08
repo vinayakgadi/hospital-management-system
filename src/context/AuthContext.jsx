@@ -72,12 +72,13 @@ export function AuthProvider({ children }) {
             headers: { Authorization: `Bearer ${freshIdToken}` },
           })
 
-          if (isMounted && res.data && res.data.user) {
-            setToken(freshIdToken)
+          if (isMounted && res.data && typeof res.data === 'object' && res.data.user) {
+            const sessionToken = existingToken || freshIdToken
+            setToken(sessionToken)
             setCurrentUser({
               user: res.data.user,
-              role: (res.data.role || res.data.user.role || '').toLowerCase(),
-              token: freshIdToken,
+              role: String(res.data.role || res.data.user.role || '').toLowerCase(),
+              token: sessionToken,
               firebaseUid: firebaseUser.uid,
               authenticatedAt: new Date().toISOString(),
             })
@@ -95,8 +96,8 @@ export function AuthProvider({ children }) {
           const res = await axios.get(`${API_BASE_URL}/api/auth/me`, {
             headers: { Authorization: `Bearer ${existingToken}` },
           })
-          if (isMounted && res.data && res.data.user) {
-            const userRole = (res.data.role || res.data.user.role || '').toLowerCase()
+          if (isMounted && res.data && typeof res.data === 'object' && res.data.user) {
+            const userRole = String(res.data.role || res.data.user.role || '').toLowerCase()
             setCurrentUser({
               user: res.data.user,
               role: userRole,
@@ -139,9 +140,9 @@ export function AuthProvider({ children }) {
       ...extraData,
     })
 
-    if (res.data && (res.data.token || res.data.idToken)) {
-      const activeToken = res.data.idToken || res.data.token
-      const userRole = (res.data.role || res.data.user?.role || normalizedRole).toLowerCase()
+    if (res.data && typeof res.data === 'object' && (res.data.token || res.data.idToken)) {
+      const activeToken = res.data.token || res.data.idToken
+      const userRole = String(res.data.role || res.data.user?.role || normalizedRole).toLowerCase()
       const authData = {
         user: res.data.user,
         role: userRole,
@@ -150,11 +151,12 @@ export function AuthProvider({ children }) {
         authenticatedAt: new Date().toISOString(),
       }
 
+      axios.defaults.headers.common['Authorization'] = `Bearer ${activeToken}`
       setToken(activeToken)
       setCurrentUser(authData)
       return { success: true, authData }
     } else {
-      throw new Error(res.data?.error || 'Authentication failed. Please verify credentials.')
+      throw new Error((typeof res.data === 'object' && res.data?.error) || 'Authentication failed. Please verify credentials.')
     }
   }
 
@@ -309,20 +311,32 @@ export function AuthProvider({ children }) {
 
   // 5. Logout Handler
   const logout = useCallback(async () => {
+    const activeToken = token
+    // Immediately clear client auth state so ProtectedRoute/PublicRoute never bounce back to dashboard
+    delete axios.defaults.headers.common['Authorization']
+    setToken(null)
+    setCurrentUser(null)
     try {
-      if (token) {
+      sessionStorage.removeItem('healthpulse_token')
+      localStorage.removeItem('healthpulse_token')
+      sessionStorage.removeItem('healthpulse_auth')
+      localStorage.removeItem('healthpulse_auth')
+      sessionStorage.removeItem('hp_firebase_mock_user')
+    } catch {
+      // ignore storage errors
+    }
+
+    try {
+      await signOutFirebase()
+      if (activeToken) {
         await axios.post(
           `${API_BASE_URL}/api/auth/logout`,
           {},
-          { headers: { Authorization: `Bearer ${token}` } }
+          { headers: { Authorization: `Bearer ${activeToken}` } }
         )
       }
     } catch (err) {
       console.warn('[Auth] Server logout notice:', err)
-    } finally {
-      await signOutFirebase()
-      setToken(null)
-      setCurrentUser(null)
     }
   }, [token])
 

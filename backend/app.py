@@ -55,17 +55,464 @@ DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patients.db"
 # DATABASE INITIALIZATION & SAFE SCHEMA MIGRATION
 # ---------------------------------------------------------
 
+def _ensure_postgres_schema(conn):
+    """
+    Idempotently initializes missing PostgreSQL tables/columns and seeds default demo accounts
+    if the connected Neon/PostgreSQL database is fresh. Never deletes or overwrites existing data.
+    """
+    raw_conn = getattr(conn, "raw_conn", conn)
+    raw_cur = raw_conn.cursor()
+
+    ddl_statements = [
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            email VARCHAR(255) UNIQUE NOT NULL,
+            password_hash VARCHAR(255) NOT NULL,
+            role VARCHAR(50) NOT NULL CHECK(role IN ('admin', 'doctor', 'patient')),
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            firebase_uid VARCHAR(255),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP
+        );
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS firebase_uid VARCHAR(255);
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP;
+        CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS user_tokens (
+            token VARCHAR(255) PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMP NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tokens_user_id ON user_tokens(user_id);
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS admins (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            email VARCHAR(255) UNIQUE NOT NULL,
+            password VARCHAR(255) NOT NULL,
+            role VARCHAR(50) DEFAULT 'Admin',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS departments (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(255) NOT NULL UNIQUE,
+            code VARCHAR(50) UNIQUE NOT NULL,
+            description TEXT,
+            head_doctor_id INTEGER,
+            phone VARCHAR(50),
+            location VARCHAR(255),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS doctors (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            name VARCHAR(255) NOT NULL,
+            email VARCHAR(255) UNIQUE NOT NULL,
+            password VARCHAR(255) NOT NULL,
+            specialization VARCHAR(255) NOT NULL,
+            phone VARCHAR(50) DEFAULT '555-0199',
+            status VARCHAR(50) DEFAULT 'Active',
+            role VARCHAR(50) DEFAULT 'Doctor',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            qualifications TEXT DEFAULT 'MD, FACC - Harvard Medical School',
+            biography TEXT DEFAULT 'Senior clinical specialist with over 12 years of experience.',
+            experience_years INTEGER DEFAULT 12,
+            department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL
+        );
+        ALTER TABLE doctors ADD COLUMN IF NOT EXISTS department_id INTEGER;
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS patients (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            name VARCHAR(255) NOT NULL,
+            weight VARCHAR(50),
+            gender VARCHAR(50),
+            age VARCHAR(50),
+            email VARCHAR(255) UNIQUE NOT NULL,
+            password VARCHAR(255) DEFAULT 'patient123',
+            disease VARCHAR(255),
+            doctor_id INTEGER REFERENCES doctors(id) ON DELETE SET NULL,
+            doctor_name VARCHAR(255),
+            doctor_specialization VARCHAR(255),
+            role VARCHAR(50) DEFAULT 'Patient',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            phone VARCHAR(50),
+            address TEXT,
+            emergency_contact_name VARCHAR(255),
+            emergency_contact_phone VARCHAR(50),
+            date_of_birth VARCHAR(50),
+            blood_group VARCHAR(20)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS appointments (
+            id SERIAL PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+            appointment_date DATE NOT NULL,
+            appointment_time VARCHAR(50) NOT NULL,
+            status VARCHAR(50) DEFAULT 'Scheduled',
+            reason TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS activity_logs (
+            id SERIAL PRIMARY KEY,
+            event_type VARCHAR(100) NOT NULL,
+            description TEXT NOT NULL,
+            entity_type VARCHAR(100),
+            entity_id INTEGER,
+            actor_name VARCHAR(255) DEFAULT 'System',
+            actor_role VARCHAR(50) DEFAULT 'Admin',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS notifications (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title VARCHAR(255) NOT NULL,
+            message TEXT NOT NULL,
+            type VARCHAR(50) DEFAULT 'info',
+            is_read BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            link VARCHAR(255)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS doctor_schedules (
+            id SERIAL PRIMARY KEY,
+            doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+            day_of_week VARCHAR(50) NOT NULL,
+            start_time VARCHAR(50) NOT NULL,
+            end_time VARCHAR(50) NOT NULL,
+            slot_duration_minutes INTEGER DEFAULT 30,
+            status VARCHAR(50) DEFAULT 'Available',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS medical_records (
+            id SERIAL PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+            consultation_date DATE NOT NULL,
+            consultation_time VARCHAR(50) DEFAULT '10:00 AM',
+            visit_type VARCHAR(100) DEFAULT 'In-Person',
+            visit_reason TEXT DEFAULT 'Clinical Consultation',
+            symptoms TEXT,
+            observations TEXT,
+            vital_signs TEXT DEFAULT '{}',
+            diagnosis TEXT NOT NULL,
+            treatment_plan TEXT,
+            clinical_notes TEXT,
+            follow_up_date VARCHAR(50),
+            follow_up_notes TEXT,
+            status VARCHAR(50) DEFAULT 'Finalized',
+            appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
+            review_required BOOLEAN DEFAULT FALSE,
+            review_reason TEXT DEFAULT '',
+            is_amended BOOLEAN DEFAULT FALSE,
+            amended_at TIMESTAMP,
+            amended_by VARCHAR(255),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP,
+            finalized_at TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS medical_record_amendments (
+            id SERIAL PRIMARY KEY,
+            record_id INTEGER NOT NULL REFERENCES medical_records(id) ON DELETE CASCADE,
+            amended_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            amended_by_name VARCHAR(255) NOT NULL,
+            amended_by_role VARCHAR(50) NOT NULL,
+            previous_doctor_id INTEGER REFERENCES doctors(id) ON DELETE SET NULL,
+            previous_doctor_name VARCHAR(255),
+            new_doctor_id INTEGER REFERENCES doctors(id) ON DELETE SET NULL,
+            new_doctor_name VARCHAR(255),
+            previous_data TEXT NOT NULL,
+            amendment_reason TEXT NOT NULL,
+            changes_summary TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS prescriptions (
+            id SERIAL PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+            medication_name VARCHAR(255) NOT NULL,
+            dosage VARCHAR(100) NOT NULL,
+            frequency VARCHAR(100) NOT NULL,
+            duration VARCHAR(100) NOT NULL,
+            route VARCHAR(50) DEFAULT 'Oral',
+            instructions TEXT,
+            prescription_date DATE NOT NULL,
+            status VARCHAR(50) DEFAULT 'Active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            medical_record_id INTEGER REFERENCES medical_records(id) ON DELETE SET NULL,
+            updated_at TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS lab_results (
+            id SERIAL PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            doctor_id INTEGER REFERENCES doctors(id) ON DELETE SET NULL,
+            test_name VARCHAR(255) NOT NULL,
+            test_date DATE NOT NULL,
+            result_value VARCHAR(100) NOT NULL,
+            units VARCHAR(50),
+            reference_range VARCHAR(100),
+            status VARCHAR(50) DEFAULT 'Normal',
+            notes TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS patient_correction_requests (
+            id SERIAL PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            medical_record_id INTEGER NOT NULL REFERENCES medical_records(id) ON DELETE CASCADE,
+            doctor_id INTEGER REFERENCES doctors(id) ON DELETE SET NULL,
+            requested_field VARCHAR(255),
+            reason TEXT NOT NULL,
+            status VARCHAR(50) DEFAULT 'Pending',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS prescription_amendments (
+            id SERIAL PRIMARY KEY,
+            prescription_id INTEGER NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+            amended_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            amended_by_name VARCHAR(255),
+            amendment_reason TEXT,
+            previous_data TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key VARCHAR(255) PRIMARY KEY,
+            value TEXT,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS staff (
+            id SERIAL PRIMARY KEY,
+            department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            name VARCHAR(255) NOT NULL,
+            role VARCHAR(100) NOT NULL,
+            email VARCHAR(255) UNIQUE NOT NULL,
+            phone VARCHAR(50),
+            shift VARCHAR(50) DEFAULT 'Morning',
+            status VARCHAR(50) DEFAULT 'Active',
+            qualification VARCHAR(255),
+            salary NUMERIC(10, 2) DEFAULT 35000.00,
+            joined_date DATE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS medicines (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(255) NOT NULL UNIQUE,
+            generic_name VARCHAR(255),
+            category VARCHAR(100),
+            dosage_form VARCHAR(50),
+            strength VARCHAR(50),
+            manufacturer VARCHAR(255),
+            price NUMERIC(10, 2) NOT NULL DEFAULT 50.00,
+            stock_quantity INTEGER NOT NULL DEFAULT 100,
+            reorder_level INTEGER DEFAULT 20,
+            expiry_date DATE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS prescription_items (
+            id SERIAL PRIMARY KEY,
+            prescription_id INTEGER NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+            medicine_id INTEGER NOT NULL REFERENCES medicines(id) ON DELETE CASCADE,
+            dosage VARCHAR(100),
+            frequency VARCHAR(100),
+            duration VARCHAR(100),
+            quantity INTEGER DEFAULT 1,
+            instructions TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS rooms (
+            id SERIAL PRIMARY KEY,
+            room_number VARCHAR(50) UNIQUE NOT NULL,
+            department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+            room_type VARCHAR(100) NOT NULL,
+            floor INTEGER NOT NULL DEFAULT 1,
+            charge_per_day NUMERIC(10, 2) NOT NULL DEFAULT 1500.00,
+            status VARCHAR(50) DEFAULT 'Available',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS beds (
+            id SERIAL PRIMARY KEY,
+            room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+            bed_number VARCHAR(50) NOT NULL,
+            status VARCHAR(50) DEFAULT 'Available',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_room_bed UNIQUE(room_id, bed_number)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS admissions (
+            id SERIAL PRIMARY KEY,
+            admission_number VARCHAR(100) UNIQUE NOT NULL,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            bed_id INTEGER NOT NULL REFERENCES beds(id) ON DELETE RESTRICT,
+            attending_doctor_id INTEGER REFERENCES doctors(id) ON DELETE SET NULL,
+            admission_date TIMESTAMP NOT NULL,
+            admission_reason TEXT,
+            diagnosis TEXT,
+            status VARCHAR(50) DEFAULT 'Admitted',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS discharges (
+            id SERIAL PRIMARY KEY,
+            admission_id INTEGER NOT NULL UNIQUE REFERENCES admissions(id) ON DELETE CASCADE,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            discharge_date TIMESTAMP NOT NULL,
+            discharge_summary TEXT,
+            condition_at_discharge VARCHAR(100) DEFAULT 'Recovered',
+            follow_up_instructions TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS billing_records (
+            id SERIAL PRIMARY KEY,
+            bill_number VARCHAR(100) UNIQUE NOT NULL,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
+            admission_id INTEGER REFERENCES admissions(id) ON DELETE SET NULL,
+            total_amount NUMERIC(12, 2) NOT NULL,
+            discount_amount NUMERIC(12, 2) DEFAULT 0.00,
+            tax_amount NUMERIC(12, 2) DEFAULT 0.00,
+            net_amount NUMERIC(12, 2) NOT NULL,
+            paid_amount NUMERIC(12, 2) DEFAULT 0.00,
+            balance_amount NUMERIC(12, 2) DEFAULT 0.00,
+            status VARCHAR(50) DEFAULT 'Paid',
+            bill_date DATE NOT NULL,
+            due_date DATE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS payments (
+            id SERIAL PRIMARY KEY,
+            payment_number VARCHAR(100) UNIQUE NOT NULL,
+            bill_id INTEGER NOT NULL REFERENCES billing_records(id) ON DELETE CASCADE,
+            patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+            amount NUMERIC(12, 2) NOT NULL,
+            payment_method VARCHAR(50) NOT NULL,
+            transaction_reference VARCHAR(100),
+            status VARCHAR(50) DEFAULT 'Success',
+            payment_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+    ]
+
+    for ddl in ddl_statements:
+        raw_cur.execute(ddl)
+    raw_conn.commit()
+
+    # Seed baseline demo accounts ONLY if users table is completely empty
+    raw_cur.execute("SELECT COUNT(*) FROM users;")
+    if raw_cur.fetchone()[0] == 0:
+        admin_pw = generate_password_hash("admin123")
+        raw_cur.execute(
+            "INSERT INTO users (name, email, password_hash, role, is_active) VALUES (%s, %s, %s, 'admin', TRUE) ON CONFLICT (email) DO NOTHING;",
+            ("System Administrator", "admin@healthpulse.com", admin_pw)
+        )
+        raw_cur.execute(
+            "INSERT INTO admins (name, email, password, role) VALUES (%s, %s, %s, 'Admin') ON CONFLICT (email) DO NOTHING;",
+            ("System Administrator", "admin@healthpulse.com", admin_pw)
+        )
+
+        raw_cur.execute(
+            "INSERT INTO departments (name, code, description) VALUES (%s, %s, %s) ON CONFLICT (name) DO NOTHING RETURNING id;",
+            ("Cardiology", "CARD", "Heart and vascular clinical care")
+        )
+        dept_row = raw_cur.fetchone()
+        dept_id = dept_row[0] if dept_row else None
+
+        doc_pw = generate_password_hash("doctor123")
+        raw_cur.execute(
+            "INSERT INTO users (name, email, password_hash, role, is_active) VALUES (%s, %s, %s, 'doctor', TRUE) ON CONFLICT (email) DO NOTHING RETURNING id;",
+            ("Dr. Satya Deep", "dr.satyadeep@healthpulse.com", doc_pw)
+        )
+        doc_u_row = raw_cur.fetchone()
+        doc_u_id = doc_u_row[0] if doc_u_row else None
+        raw_cur.execute(
+            "INSERT INTO doctors (user_id, name, email, password, specialization, phone, status, role, department_id) VALUES (%s, %s, %s, %s, %s, %s, 'Active', 'Doctor', %s) ON CONFLICT (email) DO NOTHING RETURNING id;",
+            (doc_u_id, "Dr. Satya Deep", "dr.satyadeep@healthpulse.com", doc_pw, "Cardiology", "555-0101", dept_id)
+        )
+        doc_row = raw_cur.fetchone()
+        doc_id = doc_row[0] if doc_row else None
+
+        pat_pw = generate_password_hash("patient123")
+        raw_cur.execute(
+            "INSERT INTO users (name, email, password_hash, role, is_active) VALUES (%s, %s, %s, 'patient', TRUE) ON CONFLICT (email) DO NOTHING RETURNING id;",
+            ("shravan", "shravan@healthpulse.com", pat_pw)
+        )
+        pat_u_row = raw_cur.fetchone()
+        pat_u_id = pat_u_row[0] if pat_u_row else None
+        raw_cur.execute(
+            "INSERT INTO patients (user_id, name, weight, gender, age, email, password, disease, doctor_id, doctor_name, doctor_specialization, role) VALUES (%s, %s, '72', 'Male', '28', %s, %s, 'Routine Checkup', %s, 'Dr. Satya Deep', 'Cardiology', 'Patient') ON CONFLICT (email) DO NOTHING;",
+            (pat_u_id, "shravan", "shravan@healthpulse.com", pat_pw, doc_id)
+        )
+        raw_conn.commit()
+    raw_cur.close()
+
+
 def init_db():
     if is_postgres_configured():
         try:
             conn = get_db_connection()
             cursor = conn.cursor()
-            cursor.execute("SELECT 1 FROM users LIMIT 1;")
+            # Fast-path check for initialized schema
+            cursor.execute("SELECT id, firebase_uid FROM users LIMIT 1;")
+            cursor.execute("SELECT id FROM departments LIMIT 1;")
             conn.close()
             print("[OK] HealthPulse active database engine: PostgreSQL")
             return
         except Exception as e:
-            print(f"[INFO] PostgreSQL configuration detected. Run 'python backend/migrate_to_postgres.py' to complete migration: {e}")
+            print(f"[INFO] Initializing missing PostgreSQL schema/columns: {e}")
+            try:
+                conn = get_db_connection()
+                _ensure_postgres_schema(conn)
+                conn.close()
+                print("[OK] HealthPulse PostgreSQL schema verified/initialized.")
+            except Exception as init_err:
+                print(f"[WARN] PostgreSQL auto-init notice: {init_err}")
             return
 
     conn = get_db_connection()
@@ -80,9 +527,17 @@ def init_db():
             password_hash TEXT NOT NULL,
             role TEXT NOT NULL CHECK(role IN ('admin', 'doctor', 'patient')),
             is_active INTEGER NOT NULL DEFAULT 1,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            firebase_uid TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP
         )
     """)
+    cursor.execute("PRAGMA table_info(users)")
+    user_cols = [c[1] for c in cursor.fetchall()]
+    if "firebase_uid" not in user_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN firebase_uid TEXT")
+    if "updated_at" not in user_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN updated_at TIMESTAMP")
 
     # 2. Server-side Revocable User Tokens Table
     cursor.execute("""
@@ -838,6 +1293,7 @@ def get_current_user():
 
     # Check token expiration if from user_tokens table
     if user_row:
+        user_row = dict(user_row)
         raw_exp = user_row.get("expires_at")
         if raw_exp is not None:
             if isinstance(raw_exp, datetime):
@@ -868,11 +1324,13 @@ def get_current_user():
                 LEFT JOIN doctors d ON d.user_id = u.id OR LOWER(d.email) = LOWER(u.email)
                 LEFT JOIN patients p ON p.user_id = u.id OR LOWER(p.email) = LOWER(u.email)
                 WHERE (u.firebase_uid IS NOT NULL AND u.firebase_uid = ?) 
-                   OR (LOWER(u.email) = ?)
-            """, (firebase_uid, search_email))
+                   OR LOWER(u.email) = ?
+                   OR LOWER(u.email) = ?
+            """, (firebase_uid, email, search_email))
             user_row = cursor.fetchone()
 
             if user_row:
+                user_row = dict(user_row)
                 # Auto-link firebase_uid if missing
                 if not user_row.get("firebase_uid") and firebase_uid:
                     try:
@@ -1006,8 +1464,8 @@ def auth_login():
         FROM users u
         LEFT JOIN doctors d ON d.user_id = u.id OR LOWER(d.email) = LOWER(u.email)
         LEFT JOIN patients p ON p.user_id = u.id OR LOWER(p.email) = LOWER(u.email)
-        WHERE LOWER(u.email) = ?
-    """, (search_email,))
+        WHERE LOWER(u.email) = ? OR LOWER(u.email) = ?
+    """, (email, search_email))
     user = cursor.fetchone()
 
     # Fallback check for legacy admin credentials
@@ -1156,15 +1614,16 @@ def auth_firebase_login():
         LEFT JOIN doctors d ON d.user_id = u.id OR LOWER(d.email) = LOWER(u.email)
         LEFT JOIN patients p ON p.user_id = u.id OR LOWER(p.email) = LOWER(u.email)
         WHERE (u.firebase_uid IS NOT NULL AND u.firebase_uid = ?)
-           OR (LOWER(u.email) = ?)
-    """, (firebase_uid, search_email))
+           OR LOWER(u.email) = ?
+           OR LOWER(u.email) = ?
+    """, (firebase_uid, email, search_email))
     user = cursor.fetchone()
 
     # Fallback check for doctors or patients not yet linked to users table
     if not user:
         cursor.execute("SELECT id, name, email, user_id FROM doctors WHERE LOWER(email) = ?", (search_email,))
         doc_match = cursor.fetchone()
-        if doc_match and doc_match.get("user_id"):
+        if doc_match and dict(doc_match).get("user_id"):
             cursor.execute("""
                 SELECT u.id, u.name, u.email, u.role, u.is_active, u.firebase_uid,
                        d.id as doctor_id, d.specialization as doctor_specialization,
@@ -1179,7 +1638,7 @@ def auth_firebase_login():
     if not user:
         cursor.execute("SELECT id, name, email, user_id FROM patients WHERE LOWER(email) = ?", (search_email,))
         pat_match = cursor.fetchone()
-        if pat_match and pat_match.get("user_id"):
+        if pat_match and dict(pat_match).get("user_id"):
             cursor.execute("""
                 SELECT u.id, u.name, u.email, u.role, u.is_active, u.firebase_uid,
                        d.id as doctor_id, d.specialization as doctor_specialization,
@@ -1239,6 +1698,8 @@ def auth_firebase_login():
             conn.close()
             print(f"[Firebase] User provisioning error: {prov_err}")
             return jsonify({"error": "Failed to create patient account in hospital database."}), 500
+
+    user = dict(user)
 
     # User exists: check status and role
     if not user["is_active"]:
@@ -1532,7 +1993,8 @@ def legacy_login():
 def toggle_user_status(current_user, user_id):
     """Allows administrators to activate or deactivate accounts with immediate session revocation."""
     data = request.get_json(silent=True) or {}
-    is_active = 1 if data.get("is_active", True) else 0
+    is_active_bool = bool(data.get("is_active", True))
+    is_active = is_active_bool if is_postgres_configured() else (1 if is_active_bool else 0)
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1551,7 +2013,7 @@ def toggle_user_status(current_user, user_id):
     cursor.execute("UPDATE users SET is_active = ? WHERE id = ?", (is_active, user_id))
 
     # If deactivating, immediately revoke all active sessions/tokens
-    if is_active == 0:
+    if not is_active_bool:
         cursor.execute("DELETE FROM user_tokens WHERE user_id = ?", (user_id,))
 
     # If user is a doctor, also update status in doctors table
@@ -1588,26 +2050,55 @@ def get_admin_dashboard_stats():
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT 
-            (SELECT COUNT(*) FROM patients) as total_patients,
-            (SELECT COUNT(*) FROM doctors) as total_doctors,
-            (SELECT COUNT(*) FROM appointments) as total_appointments,
-            (SELECT COUNT(DISTINCT disease) FROM patients WHERE disease IS NOT NULL AND disease != '') as active_conditions,
-            (SELECT COUNT(*) FROM departments) as total_departments,
-            (SELECT COUNT(*) FROM staff) as total_staff,
-            (SELECT COUNT(*) FROM medicines) as total_medicines,
-            (SELECT COUNT(*) FROM rooms) as total_rooms,
-            (SELECT COUNT(*) FROM beds) as total_beds,
-            (SELECT COUNT(*) FROM beds WHERE status = 'Occupied') as occupied_beds,
-            (SELECT COUNT(*) FROM beds WHERE status = 'Available') as available_beds,
-            (SELECT COUNT(*) FROM admissions WHERE status = 'Admitted') as active_admissions,
-            (SELECT COUNT(*) FROM admissions) as total_admissions,
-            (SELECT COUNT(*) FROM discharges) as total_discharges,
-            (SELECT COALESCE(SUM(paid_amount), 0) FROM billing_records) as total_revenue,
-            (SELECT COALESCE(SUM(balance_amount), 0) FROM billing_records) as outstanding_balance
-    """)
-    row = cursor.fetchone()
+    try:
+        cursor.execute("""
+            SELECT 
+                (SELECT COUNT(*) FROM patients) as total_patients,
+                (SELECT COUNT(*) FROM doctors) as total_doctors,
+                (SELECT COUNT(*) FROM appointments) as total_appointments,
+                (SELECT COUNT(DISTINCT disease) FROM patients WHERE disease IS NOT NULL AND disease != '') as active_conditions,
+                (SELECT COUNT(*) FROM departments) as total_departments,
+                (SELECT COUNT(*) FROM staff) as total_staff,
+                (SELECT COUNT(*) FROM medicines) as total_medicines,
+                (SELECT COUNT(*) FROM rooms) as total_rooms,
+                (SELECT COUNT(*) FROM beds) as total_beds,
+                (SELECT COUNT(*) FROM beds WHERE status = 'Occupied') as occupied_beds,
+                (SELECT COUNT(*) FROM beds WHERE status = 'Available') as available_beds,
+                (SELECT COUNT(*) FROM admissions WHERE status = 'Admitted') as active_admissions,
+                (SELECT COUNT(*) FROM admissions) as total_admissions,
+                (SELECT COUNT(*) FROM discharges) as total_discharges,
+                (SELECT COALESCE(SUM(paid_amount), 0) FROM billing_records) as total_revenue,
+                (SELECT COALESCE(SUM(balance_amount), 0) FROM billing_records) as outstanding_balance
+        """)
+        row = cursor.fetchone()
+    except Exception:
+        conn.rollback()
+        cursor.execute("""
+            SELECT 
+                (SELECT COUNT(*) FROM patients) as total_patients,
+                (SELECT COUNT(*) FROM doctors) as total_doctors,
+                (SELECT COUNT(*) FROM appointments) as total_appointments,
+                (SELECT COUNT(DISTINCT disease) FROM patients WHERE disease IS NOT NULL AND disease != '') as active_conditions
+        """)
+        base_row = cursor.fetchone()
+        row = {
+            "total_patients": base_row["total_patients"],
+            "total_doctors": base_row["total_doctors"],
+            "total_appointments": base_row["total_appointments"],
+            "active_conditions": base_row["active_conditions"],
+            "total_departments": 0,
+            "total_staff": 0,
+            "total_medicines": 0,
+            "total_rooms": 0,
+            "total_beds": 0,
+            "occupied_beds": 0,
+            "available_beds": 0,
+            "active_admissions": 0,
+            "total_admissions": 0,
+            "total_discharges": 0,
+            "total_revenue": 0,
+            "outstanding_balance": 0,
+        }
     conn.close()
 
     total_patients = row["total_patients"] or 0
@@ -1946,9 +2437,12 @@ def register_doctor(current_user):
             "message": "Doctor registered successfully",
             "doctor": row_to_doctor_dict(new_doc)
         }), 201
-    except sqlite3.IntegrityError:
+    except Exception as e:
         conn.close()
-        return jsonify({"error": "An account with this email address already exists."}), 409
+        err_msg = str(e).lower()
+        if "unique" in err_msg or "duplicate" in err_msg or "integrity" in type(e).__name__.lower():
+            return jsonify({"error": "An account with this email address already exists."}), 409
+        return jsonify({"error": f"Failed to register doctor: {e}"}), 500
 
 
 # ---------------------------------------------------------
@@ -2236,7 +2730,7 @@ def get_doctor_dashboard(current_user, doctor_id=None):
             "reason": r["reason"] or "General Consultation",
         }
         all_appointments.append(appt_item)
-        if r["appointment_date"] == today_str:
+        if str(r["appointment_date"]) == today_str:
             today_appointments.append(appt_item)
 
     completed_count = len([a for a in all_appointments if a["status"] == "Completed"])
@@ -2244,9 +2738,9 @@ def get_doctor_dashboard(current_user, doctor_id=None):
     cancelled_count = len([a for a in all_appointments if a["status"] == "Cancelled"])
 
     appointment_stats = [
-        {"status": "Scheduled", "count": scheduled_count, "fill": "#0284c7"},
-        {"status": "Completed", "count": completed_count, "fill": "#10b981"},
-        {"status": "Cancelled", "count": cancelled_count, "fill": "#f43f5e"},
+        {"status": "Scheduled", "name": "Scheduled", "count": scheduled_count, "fill": "#0284c7"},
+        {"status": "Completed", "name": "Completed", "count": completed_count, "fill": "#10b981"},
+        {"status": "Cancelled", "name": "Cancelled", "count": cancelled_count, "fill": "#f43f5e"},
     ]
 
     # Weekly consultation trends for Recharts
@@ -2259,10 +2753,12 @@ def get_doctor_dashboard(current_user, doctor_id=None):
         recs = cursor.fetchone()[0]
         cursor.execute("SELECT COUNT(*) FROM appointments WHERE doctor_id = ? AND date(appointment_date) = date(?) AND status = 'Completed'", (target_doctor_id, d_str))
         done = cursor.fetchone()[0]
+        total_day = (recs or 0) + (done or 0)
         consultation_trends.append({
             "date": dt.strftime("%b %d"),
             "day": dt.strftime("%a"),
-            "consultations": recs + done,
+            "consultations": total_day,
+            "count": total_day,
         })
 
     # Recent clinical activity
@@ -2299,6 +2795,7 @@ def get_doctor_dashboard(current_user, doctor_id=None):
         "appointments": all_appointments,
         "today_appointments": today_appointments,
         "appointment_stats": appointment_stats,
+        "appointment_distribution": appointment_stats,
         "consultation_trends": consultation_trends,
         "recent_activity": recent_activity,
         "metrics": {
@@ -4751,9 +5248,12 @@ def add_patient():
             "patient": created_patient
         }), 201
 
-    except sqlite3.IntegrityError:
+    except Exception as e:
         conn.close()
-        return jsonify({"error": "A patient with this email already exists"}), 409
+        err_msg = str(e).lower()
+        if "unique" in err_msg or "duplicate" in err_msg or "integrity" in type(e).__name__.lower():
+            return jsonify({"error": "A patient with this email already exists"}), 409
+        return jsonify({"error": f"Failed to register patient: {e}"}), 500
 
 
 @app.route("/patients/<int:patient_id>", methods=["PUT"])

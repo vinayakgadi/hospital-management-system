@@ -78,9 +78,9 @@ export default function DoctorTopbar({ onToggleSidebar, searchValue, onSearch, u
     }
   }
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  const handleLogout = async () => {
+    await logout()
+    navigate('/login', { replace: true })
   }
 
   return (

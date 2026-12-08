@@ -32,9 +32,9 @@ export default function PatientSidebar({ isOpen, onClose, unreadCount = 0 }) {
     { label: 'Privacy & Security', to: '/patient/settings', icon: ShieldCheck },
   ]
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  const handleLogout = async () => {
+    await logout()
+    navigate('/login', { replace: true })
   }
 
   return (

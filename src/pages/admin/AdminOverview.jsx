@@ -46,11 +46,12 @@ export default function AdminOverview() {
   const loadData = () => {
     setLoading(true)
     Promise.all([
-      axios.get(`${API_BASE_URL}/api/patients`),
+      axios.get(`${API_BASE_URL}/api/patients`, { params: { page: 1, per_page: 25, sort: 'id-desc' } }),
       axios.get(`${API_BASE_URL}/api/doctors`),
     ])
       .then(([patRes, docRes]) => {
-        setPatients(Array.isArray(patRes.data) ? patRes.data : [])
+        const patList = Array.isArray(patRes.data) ? patRes.data : (patRes.data?.patients || [])
+        setPatients(patList)
         setDoctors(Array.isArray(docRes.data) ? docRes.data : [])
         setLoading(false)
       })

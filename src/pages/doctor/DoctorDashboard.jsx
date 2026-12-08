@@ -87,10 +87,12 @@ export default function DoctorDashboard() {
   }
 
   const doctor = data?.doctor || user || {}
-  const todayAppointments = data?.today_appointments || []
-  const recentActivity = data?.recent_activity || []
-  const appointmentDistribution = data?.appointment_distribution || []
-  const consultationTrends = data?.consultation_trends || []
+  const todayAppointments = Array.isArray(data?.today_appointments) ? data.today_appointments : []
+  const recentActivity = Array.isArray(data?.recent_activity) ? data.recent_activity : []
+  const appointmentDistribution = Array.isArray(data?.appointment_distribution)
+    ? data.appointment_distribution
+    : (Array.isArray(data?.appointment_stats) ? data.appointment_stats : [])
+  const consultationTrends = Array.isArray(data?.consultation_trends) ? data.consultation_trends : []
 
   const currentDateStr = new Date().toLocaleDateString('en-US', {
     weekday: 'long',
@@ -118,6 +120,19 @@ export default function DoctorDashboard() {
               <small>{toast.message}</small>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Error Alert if API fails */}
+      {error && !data && (
+        <div className="alert alert-warning rounded-4 d-flex align-items-center justify-content-between gap-3 mb-4 shadow-xs">
+          <div className="d-flex align-items-center gap-2">
+            <AlertCircle size={20} className="text-warning-emphasis flex-shrink-0" />
+            <span className="small fw-medium">{error}</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-dark rounded-pill px-3" onClick={fetchDashboard}>
+            Retry
+          </button>
         </div>
       )}
 

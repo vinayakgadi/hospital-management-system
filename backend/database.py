@@ -19,7 +19,14 @@ try:
 except ImportError:
     pass
 
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_URL = (
+    os.getenv("DATABASE_URL")
+    or os.getenv("POSTGRES_URL")
+    or os.getenv("POSTGRES_URL_NON_POOLING")
+    or os.getenv("POSTGRES_PRISMA_URL")
+    or os.getenv("NEON_DATABASE_URL")
+    or ""
+).strip()
 SQLITE_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patients.db")
 
 # Optional psycopg2 import
@@ -123,8 +130,8 @@ class PostgresCursorWrapper:
         if "VALUES" in q.upper():
             q = re.sub(r"(VALUES\s*\([^)]*),\s*1\s*\)", r"\1, TRUE)", q, flags=re.IGNORECASE)
             q = re.sub(r"(VALUES\s*\([^)]*),\s*0\s*\)", r"\1, FALSE)", q, flags=re.IGNORECASE)
-        # Translate is_active = ? to is_active = (?)::boolean
-        q = re.sub(r"\bis_active\s*=\s*\?", "is_active = (?)::boolean", q, flags=re.IGNORECASE)
+        # Translate is_active = ? to is_active = (?)::boolean (avoid double-cast)
+        q = re.sub(r"\bis_active\s*=\s*\?(?!\s*\)::boolean)", "is_active = (?)::boolean", q, flags=re.IGNORECASE)
         # Translate date(?) to (%s)::date
         q = re.sub(r"date\s*\(\s*\?\s*\)", "(?)::date", q, flags=re.IGNORECASE)
         # Translate date(col) to col::date
@@ -229,16 +236,21 @@ _POOL_LOCK = threading.Lock()
 _POSTGRES_POOL = None
 
 
-def get_postgres_pool(minconn=2, maxconn=20):
+def get_postgres_pool(minconn=None, maxconn=None):
     """Initializes and returns the singleton ThreadedConnectionPool."""
     global _POSTGRES_POOL
+    if minconn is None:
+        minconn = 1 if os.getenv("VERCEL") else 2
+    if maxconn is None:
+        maxconn = 5 if os.getenv("VERCEL") else 20
     if _POSTGRES_POOL is None:
         with _POOL_LOCK:
             if _POSTGRES_POOL is None and is_postgres_configured() and PSYCOPG2_AVAILABLE:
                 _POSTGRES_POOL = psycopg2.pool.ThreadedConnectionPool(
                     minconn=minconn,
                     maxconn=maxconn,
-                    dsn=DATABASE_URL
+                    dsn=DATABASE_URL,
+                    connect_timeout=10
                 )
     return _POSTGRES_POOL
 
@@ -316,7 +328,7 @@ def get_db_connection():
                     if attempt == 2:
                         break
         try:
-            raw_conn = psycopg2.connect(DATABASE_URL)
+            raw_conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
             return PostgresConnectionWrapper(raw_conn, pool=None)
         except Exception as e:
             raise ConnectionError(

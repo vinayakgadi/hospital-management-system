@@ -47,10 +47,11 @@ export default function CreatePrescriptionModal({ onClose, onSuccess }) {
       try {
         setLoadingInitial(true)
         const [patientsRes, doctorsRes] = await Promise.all([
-          axios.get(`${API_BASE_URL}/api/patients`),
+          axios.get(`${API_BASE_URL}/api/patients`, { params: { page: 1, per_page: 100 } }),
           axios.get(`${API_BASE_URL}/api/doctors`),
         ])
-        setPatients(patientsRes.data || [])
+        const patList = Array.isArray(patientsRes.data) ? patientsRes.data : (patientsRes.data?.patients || [])
+        setPatients(patList)
         const docs = doctorsRes.data || []
         setDoctors(docs)
         if (docs.length > 0) {

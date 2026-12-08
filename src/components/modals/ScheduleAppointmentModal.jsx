@@ -25,8 +25,9 @@ export default function ScheduleAppointmentModal({
   useEffect(() => {
     if (isOpen) {
       if (patients.length === 0) {
-        axios.get(`${API_BASE_URL}/api/patients`).then((res) => {
-          setAvailablePatients(Array.isArray(res.data) ? res.data : [])
+        axios.get(`${API_BASE_URL}/api/patients`, { params: { page: 1, per_page: 100 } }).then((res) => {
+          const list = Array.isArray(res.data) ? res.data : (res.data?.patients || [])
+          setAvailablePatients(list)
         })
       } else {
         setAvailablePatients(patients)
