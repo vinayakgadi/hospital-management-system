@@ -71,7 +71,7 @@ function EditPatientModal({ patient, isOpen, onClose, onPatientUpdated }) {
     setSubmitting(true)
     try {
       if (patient.id) {
-        await axios.put(`${API_BASE_URL}/patients/${patient.id}`, updatedPatient)
+        await axios.put(`${API_BASE_URL}/api/patients/${patient.id}`, updatedPatient)
       }
       onPatientUpdated(updatedPatient)
       onClose()

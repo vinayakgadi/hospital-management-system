@@ -46,7 +46,7 @@ export default function AdminOverview() {
   const loadData = () => {
     setLoading(true)
     Promise.all([
-      axios.get(`${API_BASE_URL}/patients`),
+      axios.get(`${API_BASE_URL}/api/patients`),
       axios.get(`${API_BASE_URL}/api/doctors`),
     ])
       .then(([patRes, docRes]) => {
@@ -83,7 +83,7 @@ export default function AdminOverview() {
     setIsDeleting(true)
     try {
       if (patient.id) {
-        await axios.delete(`${API_BASE_URL}/patients/${patient.id}`)
+        await axios.delete(`${API_BASE_URL}/api/patients/${patient.id}`)
       }
       setPatients((prev) => prev.filter((p) => p.id !== patient.id))
       showToast(`Patient record for "${patient.name}" has been deleted.`, 'danger')

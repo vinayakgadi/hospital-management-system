@@ -55,7 +55,7 @@ function AddPatientModal({ isOpen, onClose, onPatientAdded }) {
 
     setSubmitting(true)
     try {
-      await axios.post(`${API_BASE_URL}/patients`, newPatient)
+      await axios.post(`${API_BASE_URL}/api/patients`, newPatient)
       onPatientAdded(newPatient)
       setFormData(initialForm)
       onClose()

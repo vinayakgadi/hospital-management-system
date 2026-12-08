@@ -42,7 +42,7 @@ function LoginPage({ onLoginSuccess }) {
 
     // 2. Check against backend API
     try {
-      const res = await axios.post(`${API_BASE_URL}/login`, {
+      const res = await axios.post(`${API_BASE_URL}/api/auth/login`, {
         email: cleanEmail,
         password: cleanPassword,
       })

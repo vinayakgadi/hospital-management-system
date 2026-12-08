@@ -80,7 +80,7 @@ export default function AdminPatients() {
     }
 
     axios
-      .get(`${API_BASE_URL}/patients`, {
+      .get(`${API_BASE_URL}/api/patients`, {
         params,
         signal: controller.signal,
       })
@@ -138,7 +138,7 @@ export default function AdminPatients() {
     setIsDeleting(true)
     try {
       if (patient.id) {
-        await axios.delete(`${API_BASE_URL}/patients/${patient.id}`)
+        await axios.delete(`${API_BASE_URL}/api/patients/${patient.id}`)
       }
       setPatients((prev) => prev.filter((p) => p.id !== patient.id))
       setTotalCount((c) => Math.max(0, c - 1))

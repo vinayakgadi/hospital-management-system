@@ -70,7 +70,7 @@ export const medicalRecordsService = {
 
   // Fetch patients list for selection
   getPatients: async () => {
-    const res = await axios.get(`${API_BASE_URL}/patients`)
+    const res = await axios.get(`${API_BASE_URL}/api/patients`)
     return res.data
   },
 }

@@ -964,6 +964,7 @@ def require_role(*allowed_roles):
 # ---------------------------------------------------------
 
 @app.route("/", methods=["GET"])
+@app.route("/api/health", methods=["GET"])
 def home():
     return jsonify({
         "status": "online",
@@ -1517,7 +1518,8 @@ def auth_register_patient():
 @app.route("/login", methods=["GET", "POST"])
 def legacy_login():
     if request.method == "GET":
-        return redirect("http://localhost:5173/login", code=302)
+        frontend_base = os.getenv("FRONTEND_URL", "").rstrip("/")
+        return redirect(f"{frontend_base}/login", code=302)
     return auth_login()
 
 
@@ -4667,6 +4669,7 @@ def get_patients():
 
 
 @app.route("/patients/<int:patient_id>", methods=["GET"])
+@app.route("/api/patients/<int:patient_id>", methods=["GET"])
 def get_patient(patient_id):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -4681,6 +4684,7 @@ def get_patient(patient_id):
 
 
 @app.route("/patients", methods=["POST"])
+@app.route("/api/patients", methods=["POST"])
 def add_patient():
     data = request.get_json(silent=True) or {}
 
@@ -4753,6 +4757,7 @@ def add_patient():
 
 
 @app.route("/patients/<int:patient_id>", methods=["PUT"])
+@app.route("/api/patients/<int:patient_id>", methods=["PUT"])
 def update_patient(patient_id):
     data = request.get_json(silent=True) or {}
 
@@ -4808,6 +4813,7 @@ def update_patient(patient_id):
 
 
 @app.route("/patients/<int:patient_id>", methods=["DELETE"])
+@app.route("/api/patients/<int:patient_id>", methods=["DELETE"])
 def delete_patient(patient_id):
     conn = get_db_connection()
     cursor = conn.cursor()
