@@ -17,6 +17,7 @@ import {
   HeartPulse,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorPatients() {
   const [patients, setPatients] = useState([])
@@ -38,7 +39,7 @@ export default function DoctorPatients() {
       setPatients(res.data || [])
     } catch (err) {
       console.error('Failed to fetch doctor patients:', err)
-      setError(err.response?.data?.error || 'Failed to load assigned patients.')
+      setError(extractErrorMessage(err, 'Failed to load assigned patients.'))
     } finally {
       setLoading(false)
     }

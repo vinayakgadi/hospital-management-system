@@ -6,6 +6,7 @@ import AddPatientModal from '../../AddPatientModal.jsx'
 import EditPatientModal from '../../EditPatientModal.jsx'
 import DeleteConfirmModal from '../../DeleteConfirmModal.jsx'
 import PatientDetailsModal from '../../components/modals/PatientDetailsModal.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Users,
   Search,
@@ -104,7 +105,7 @@ export default function AdminPatients() {
           return // Ignore canceled request
         }
         console.error('Error fetching patients:', err)
-        setError('Unable to load patient records from server. Please try again.')
+        setError(extractErrorMessage(err, 'Unable to load patient records from server. Please try again.'))
         setLoading(false)
       })
 

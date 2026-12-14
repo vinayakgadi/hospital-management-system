@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../../config.js'
 import ScheduleAppointmentModal from '../../components/modals/ScheduleAppointmentModal.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Calendar,
   Clock,
@@ -85,7 +86,7 @@ export default function AdminAppointments() {
           return
         }
         console.error('Failed to load appointments:', err)
-        setError('Unable to load appointments schedule.')
+        setError(extractErrorMessage(err, 'Unable to load appointments schedule.'))
         setLoading(false)
       })
 
@@ -106,7 +107,7 @@ export default function AdminAppointments() {
       showToast(`Appointment status updated to ${newStatus}`)
     } catch (err) {
       console.error('Failed to update status:', err)
-      showToast('Failed to update appointment status.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update appointment status.'), 'danger')
     } finally {
       setUpdatingId(null)
     }

@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorAppointments() {
   const [appointments, setAppointments] = useState([])
@@ -44,7 +45,7 @@ export default function DoctorAppointments() {
       setAppointments(Array.isArray(res.data) ? res.data : (res.data.appointments || []))
     } catch (err) {
       console.error('Failed to load doctor appointments:', err)
-      setError(err.response?.data?.error || 'Failed to load appointment schedule.')
+      setError(extractErrorMessage(err, 'Failed to load appointment schedule.'))
     } finally {
       setLoading(false)
     }
@@ -67,7 +68,7 @@ export default function DoctorAppointments() {
       fetchAppointments()
     } catch (err) {
       console.error('Failed to update status:', err)
-      showToast('Failed to update status.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update status.'), 'danger')
     } finally {
       setActionLoading(null)
     }

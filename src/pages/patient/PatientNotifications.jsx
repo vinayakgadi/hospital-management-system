@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Bell,
   CheckCircle2,
@@ -42,7 +43,7 @@ export default function PatientNotifications() {
       if (setUnreadCount) setUnreadCount(unread)
     } catch (err) {
       console.error('Failed to load notifications:', err)
-      setError('Unable to load communications.')
+      setError(extractErrorMessage(err, 'Unable to load communications.'))
     } finally {
       setLoading(false)
     }
@@ -73,7 +74,7 @@ export default function PatientNotifications() {
       showToast('All notifications marked as read.')
     } catch (err) {
       console.error('Failed to mark all read:', err)
-      showToast('Failed to mark all as read.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to mark all as read.'), 'danger')
     }
   }
 

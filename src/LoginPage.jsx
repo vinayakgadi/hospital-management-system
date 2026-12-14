@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from './config.js'
+import { extractErrorMessage } from './utils/errorUtils.js'
 
 function LoginPage({ onLoginSuccess }) {
   const [email, setEmail] = useState('')
@@ -74,7 +75,7 @@ function LoginPage({ onLoginSuccess }) {
       if (err.response && err.response.status === 401) {
         setErrorMessage('Invalid administrator email or password.')
       } else {
-        setErrorMessage('Authentication failed. Please verify your administrator credentials.')
+        setErrorMessage(extractErrorMessage(err, 'Authentication failed. Please verify your administrator credentials.'))
       }
     } finally {
       setLoading(false)

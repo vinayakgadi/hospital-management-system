@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   User,
   Phone,
@@ -50,7 +51,7 @@ export default function PatientProfile() {
       setWeight(data.weight || '')
     } catch (err) {
       console.error('Failed to load profile:', err)
-      setError('Unable to load patient profile details.')
+      setError(extractErrorMessage(err, 'Unable to load patient profile details.'))
     } finally {
       setLoading(false)
     }
@@ -76,7 +77,7 @@ export default function PatientProfile() {
       showToast('Personal health profile updated successfully!')
     } catch (err) {
       console.error('Profile update failed:', err)
-      showToast(err.response?.data?.error || 'Failed to update profile.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update profile.'), 'danger')
     } finally {
       setSaving(false)
     }

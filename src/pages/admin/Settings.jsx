@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { settingsService } from '../../services/settingsService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function Settings() {
   const { user: authUser } = useAuth()
@@ -180,7 +181,7 @@ export default function Settings() {
       await settingsService.updateProfile(profileName, profileEmail)
       showToast('Profile information updated successfully.')
     } catch (err) {
-      setErrorMessage(err.response?.data?.error || 'Failed to update profile.')
+      setErrorMessage(extractErrorMessage(err, 'Failed to update profile.'))
     } finally {
       setSavingProfile(false)
     }
@@ -209,7 +210,7 @@ export default function Settings() {
       setNewPassword('')
       setConfirmPassword('')
     } catch (err) {
-      setErrorMessage(err.response?.data?.error || 'Failed to change password. Verify your current password.')
+      setErrorMessage(extractErrorMessage(err, 'Failed to change password. Verify your current password.'))
     } finally {
       setChangingPassword(false)
     }
@@ -226,7 +227,7 @@ export default function Settings() {
       showToast(res.message || 'All other active sessions revoked.')
       loadSettingsAndHealth()
     } catch (err) {
-      setErrorMessage('Failed to revoke active sessions.')
+      setErrorMessage(extractErrorMessage(err, 'Failed to revoke active sessions.'))
     } finally {
       setRevokingSessions(false)
     }
@@ -241,7 +242,7 @@ export default function Settings() {
       await settingsService.updateSettings(settings)
       showToast('Hospital configuration and policies saved successfully.')
     } catch (err) {
-      setErrorMessage(err.response?.data?.error || 'Failed to save settings.')
+      setErrorMessage(extractErrorMessage(err, 'Failed to save settings.'))
     } finally {
       setSavingSettings(false)
     }
@@ -265,7 +266,7 @@ export default function Settings() {
       showToast(`User ${targetUser.name} has been ${actionText}d.`)
       loadUsers()
     } catch (err) {
-      setErrorMessage(err.response?.data?.error || `Failed to ${actionText} user.`)
+      setErrorMessage(extractErrorMessage(err, `Failed to ${actionText} user.`))
     } finally {
       setTogglingUserId(null)
     }

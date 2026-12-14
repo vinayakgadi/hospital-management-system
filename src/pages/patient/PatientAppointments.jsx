@@ -17,6 +17,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { formatConsultationDate, formatDoctorName } from '../../utils/dateUtils.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function PatientAppointments() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -53,7 +54,7 @@ export default function PatientAppointments() {
       setAppointments(Array.isArray(data) ? data : [])
     } catch (err) {
       console.error('Failed to load appointments:', err)
-      setError('Unable to load appointments list.')
+      setError(extractErrorMessage(err, 'Unable to load appointments list.'))
     } finally {
       setLoading(false)
     }
@@ -111,7 +112,7 @@ export default function PatientAppointments() {
       loadAppointments()
     } catch (err) {
       console.error('Booking failed:', err)
-      setBookingError(err.response?.data?.error || 'Failed to book appointment. Please try again.')
+      setBookingError(extractErrorMessage(err, 'Failed to book appointment. Please try again.'))
     } finally {
       setSubmittingBooking(false)
     }
@@ -129,7 +130,7 @@ export default function PatientAppointments() {
       loadAppointments()
     } catch (err) {
       console.error('Cancellation failed:', err)
-      showToast(err.response?.data?.error || 'Failed to cancel appointment.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to cancel appointment.'), 'danger')
     } finally {
       setCancellingId(null)
     }

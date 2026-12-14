@@ -23,6 +23,7 @@ import {
 import { prescriptionsService } from '../../services/prescriptionsService.js'
 import PrescriptionDetailsModal from '../../components/prescriptions/PrescriptionDetailsModal.jsx'
 import CreatePrescriptionModal from '../../components/prescriptions/CreatePrescriptionModal.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import EditPrescriptionModal from '../../components/prescriptions/EditPrescriptionModal.jsx'
 
 export default function Prescriptions() {
@@ -102,7 +103,7 @@ export default function Prescriptions() {
       })
     } catch (err) {
       console.error('Failed to load prescriptions:', err)
-      setError(err.response?.data?.error || 'Failed to load prescriptions from server.')
+      setError(extractErrorMessage(err, 'Failed to load prescriptions from server.'))
     } finally {
       setLoading(false)
     }
@@ -146,7 +147,7 @@ export default function Prescriptions() {
       fetchPrescriptions(pagination.page)
       fetchStats()
     } catch (err) {
-      showToast(err.response?.data?.error || 'Failed to update status', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update status'), 'danger')
     }
   }
 

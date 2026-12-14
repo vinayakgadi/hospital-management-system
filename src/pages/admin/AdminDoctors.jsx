@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../../config.js'
 import RegisterDoctorModal from '../../components/modals/RegisterDoctorModal.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   UserPlus,
   Stethoscope,
@@ -90,7 +91,7 @@ export default function AdminDoctors() {
           return
         }
         console.error('Failed to load doctors:', err)
-        setError('Unable to retrieve doctors directory.')
+        setError(extractErrorMessage(err, 'Unable to retrieve doctors directory.'))
         setLoading(false)
       })
 

@@ -15,6 +15,7 @@ import {
   Stethoscope,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorMedicalRecords() {
   const [records, setRecords] = useState([])
@@ -49,7 +50,7 @@ export default function DoctorMedicalRecords() {
       setRecords(Array.isArray(res.data) ? res.data : (res.data.records || []))
     } catch (err) {
       console.error('Failed to load medical records:', err)
-      setError(err.response?.data?.error || 'Failed to load medical records.')
+      setError(extractErrorMessage(err, 'Failed to load medical records.'))
     } finally {
       setLoading(false)
     }
@@ -100,7 +101,7 @@ export default function DoctorMedicalRecords() {
       fetchRecords()
     } catch (err) {
       console.error('Failed to create medical record:', err)
-      showToast(err.response?.data?.error || 'Failed to create record.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to create record.'), 'danger')
     } finally {
       setSubmitting(false)
     }

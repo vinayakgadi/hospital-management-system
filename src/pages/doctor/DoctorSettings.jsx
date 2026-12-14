@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorSettings() {
   const { user, logout } = useAuth()
@@ -71,7 +72,7 @@ export default function DoctorSettings() {
       })
     } catch (err) {
       console.error('Failed to change password:', err)
-      showToast(err.response?.data?.error || 'Failed to update password.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update password.'), 'danger')
     } finally {
       setSubmittingPassword(false)
     }

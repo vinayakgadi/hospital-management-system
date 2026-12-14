@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { formatConsultationDate, formatDoctorName } from '../../utils/dateUtils.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function PatientDashboard() {
   const { user } = useAuth()
@@ -47,7 +48,7 @@ export default function PatientDashboard() {
       setData(res)
     } catch (err) {
       console.error('Failed to load patient dashboard:', err)
-      setError('Unable to load clinical records from the database.')
+      setError(extractErrorMessage(err, 'Unable to load clinical records from the database.'))
     } finally {
       setLoading(false)
     }
@@ -69,7 +70,7 @@ export default function PatientDashboard() {
       loadDashboard()
     } catch (err) {
       console.error('Failed to cancel appointment:', err)
-      showToast('Failed to cancel appointment.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to cancel appointment.'), 'danger')
     } finally {
       setCancellingId(null)
     }

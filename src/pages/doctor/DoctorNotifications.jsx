@@ -12,6 +12,7 @@ import {
   Filter,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorNotifications() {
   const [notifications, setNotifications] = useState([])
@@ -33,7 +34,7 @@ export default function DoctorNotifications() {
       setNotifications(Array.isArray(res.data) ? res.data : (res.data.notifications || []))
     } catch (err) {
       console.error('Failed to load notifications:', err)
-      setError(err.response?.data?.error || 'Failed to load notifications.')
+      setError(extractErrorMessage(err, 'Failed to load notifications.'))
     } finally {
       setLoading(false)
     }
@@ -52,7 +53,7 @@ export default function DoctorNotifications() {
       showToast('Notification marked as read')
     } catch (err) {
       console.error('Failed to mark read:', err)
-      showToast('Failed to mark notification read.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to mark notification read.'), 'danger')
     }
   }
 
@@ -63,7 +64,7 @@ export default function DoctorNotifications() {
       showToast('All notifications marked as read!')
     } catch (err) {
       console.error('Failed to mark all read:', err)
-      showToast('Failed to update notifications.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update notifications.'), 'danger')
     }
   }
 

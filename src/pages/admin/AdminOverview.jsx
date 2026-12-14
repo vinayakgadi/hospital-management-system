@@ -13,12 +13,14 @@ import DeleteConfirmModal from '../../DeleteConfirmModal.jsx'
 import RegisterDoctorModal from '../../components/modals/RegisterDoctorModal.jsx'
 import ScheduleAppointmentModal from '../../components/modals/ScheduleAppointmentModal.jsx'
 import PatientDetailsModal from '../../components/modals/PatientDetailsModal.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import { CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react'
 
 export default function AdminOverview() {
   const [patients, setPatients] = useState([])
   const [doctors, setDoctors] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(null)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
   const [toast, setToast] = useState(null)
 
@@ -45,6 +47,7 @@ export default function AdminOverview() {
   // Fetch initial patient and doctor list
   const loadData = () => {
     setLoading(true)
+    setLoadError(null)
     Promise.all([
       axios.get(`${API_BASE_URL}/api/patients`, { params: { page: 1, per_page: 25, sort: 'id-desc' } }),
       axios.get(`${API_BASE_URL}/api/doctors`),
@@ -57,6 +60,7 @@ export default function AdminOverview() {
       })
       .catch((err) => {
         console.error('Failed to load initial data:', err)
+        setLoadError(extractErrorMessage(err, 'Unable to load dashboard records from database.'))
         setLoading(false)
       })
   }
@@ -146,6 +150,18 @@ export default function AdminOverview() {
       )}
 
       {/* Top Banner / Actions Ribbon */}
+      {loadError && (
+        <div className="alert alert-danger rounded-4 shadow-sm mb-4 d-flex align-items-center justify-content-between gap-2" role="alert">
+          <div className="d-flex align-items-center gap-2">
+            <AlertCircle size={18} className="text-danger flex-shrink-0" />
+            <span className="small fw-medium">{loadError}</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-danger rounded-pill px-3" onClick={loadData}>
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mb-4">
         <div>
           <h2 className="h4 fw-bold text-dark mb-1">Healthcare Executive Overview</h2>

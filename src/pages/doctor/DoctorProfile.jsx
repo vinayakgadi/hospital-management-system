@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorProfile() {
   const { user } = useAuth()
@@ -57,7 +58,7 @@ export default function DoctorProfile() {
       }
     } catch (err) {
       console.error('Failed to load doctor profile:', err)
-      setError(err.response?.data?.error || 'Failed to load doctor profile.')
+      setError(extractErrorMessage(err, 'Failed to load doctor profile.'))
     } finally {
       setLoading(false)
     }
@@ -76,7 +77,7 @@ export default function DoctorProfile() {
       fetchProfile()
     } catch (err) {
       console.error('Failed to save profile:', err)
-      showToast(err.response?.data?.error || 'Failed to save profile updates.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to save profile updates.'), 'danger')
     } finally {
       setSaving(false)
     }

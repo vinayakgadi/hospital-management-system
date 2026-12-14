@@ -256,10 +256,11 @@ def get_postgres_pool(minconn=None, maxconn=None):
 
 
 class PostgresConnectionWrapper:
-    """Wraps psycopg2 connection and returns connection to pool on close()."""
-    def __init__(self, raw_conn, pool=None):
+    """Wraps psycopg2 connection and returns connection to pool (or defers close at request end)."""
+    def __init__(self, raw_conn, pool=None, request_scoped=False):
         self.raw_conn = raw_conn
         self.pool = pool
+        self.request_scoped = request_scoped
         self._closed = False
 
     def cursor(self):
@@ -278,6 +279,13 @@ class PostgresConnectionWrapper:
         if self._closed:
             return
         self._closed = True
+        if self.request_scoped:
+            try:
+                # Reset any uncommitted transaction cleanly while keeping socket open for this HTTP request
+                self.raw_conn.rollback()
+            except Exception:
+                pass
+            return
         if self.pool is not None:
             try:
                 # Rollback uncommitted transactions before returning to pool
@@ -293,6 +301,23 @@ class PostgresConnectionWrapper:
                 self.raw_conn.close()
             except Exception:
                 pass
+
+
+def close_request_db_connection(exception=None):
+    """Closes any request-scoped PostgreSQL connection at the end of a Flask HTTP request."""
+    try:
+        from flask import g, has_app_context
+        if has_app_context():
+            raw_conn = getattr(g, "_hp_pg_conn", None)
+            if raw_conn is not None:
+                g._hp_pg_conn = None
+                try:
+                    if raw_conn.closed == 0:
+                        raw_conn.close()
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 def _connect_postgres_dsn():
@@ -339,6 +364,18 @@ def get_db_connection():
                     except Exception:
                         if attempt == 2:
                             break
+        if os.getenv("VERCEL"):
+            try:
+                from flask import g, has_request_context
+                if has_request_context():
+                    cached = getattr(g, "_hp_pg_conn", None)
+                    if cached is not None and cached.closed == 0:
+                        return PostgresConnectionWrapper(cached, pool=None, request_scoped=True)
+                    raw_conn = _connect_postgres_dsn()
+                    g._hp_pg_conn = raw_conn
+                    return PostgresConnectionWrapper(raw_conn, pool=None, request_scoped=True)
+            except Exception:
+                pass
         try:
             raw_conn = _connect_postgres_dsn()
             return PostgresConnectionWrapper(raw_conn, pool=None)

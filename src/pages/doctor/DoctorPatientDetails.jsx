@@ -20,6 +20,7 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorPatientDetails() {
   const { id } = useParams()
@@ -68,7 +69,7 @@ export default function DoctorPatientDetails() {
       setData(res.data)
     } catch (err) {
       console.error('Failed to load patient chart:', err)
-      setError(err.response?.data?.error || 'Unable to retrieve authorized patient chart.')
+      setError(extractErrorMessage(err, 'Unable to retrieve authorized patient chart.'))
     } finally {
       setLoading(false)
     }
@@ -104,7 +105,7 @@ export default function DoctorPatientDetails() {
       fetchChart()
     } catch (err) {
       console.error('Failed to save record:', err)
-      showToast(err.response?.data?.error || 'Failed to save record.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to save record.'), 'danger')
     } finally {
       setSubmitting(false)
     }
@@ -136,7 +137,7 @@ export default function DoctorPatientDetails() {
       fetchChart()
     } catch (err) {
       console.error('Failed to issue prescription:', err)
-      showToast(err.response?.data?.error || 'Failed to issue prescription.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to issue prescription.'), 'danger')
     } finally {
       setSubmitting(false)
     }

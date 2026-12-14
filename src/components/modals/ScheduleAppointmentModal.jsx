@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import { Calendar, User, Stethoscope, Clock, FileText, Loader2, AlertCircle } from 'lucide-react'
 
 export default function ScheduleAppointmentModal({
@@ -78,7 +79,7 @@ export default function ScheduleAppointmentModal({
       onClose()
     } catch (err) {
       console.error('Failed to schedule appointment:', err)
-      setError(err.response?.data?.error || 'Failed to schedule appointment.')
+      setError(extractErrorMessage(err, 'Failed to schedule appointment.'))
     } finally {
       setSubmitting(false)
     }

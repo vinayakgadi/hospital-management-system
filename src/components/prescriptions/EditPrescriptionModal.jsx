@@ -9,6 +9,7 @@ import {
   History,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function EditPrescriptionModal({ prescription, onClose, onSuccess }) {
   const [status, setStatus] = useState(prescription.status || 'Active')
@@ -65,7 +66,7 @@ export default function EditPrescriptionModal({ prescription, onClose, onSuccess
       onClose()
     } catch (err) {
       console.error('Failed to update prescription:', err)
-      setError(err.response?.data?.error || 'Failed to update prescription.')
+      setError(extractErrorMessage(err, 'Failed to update prescription.'))
     } finally {
       setSubmitting(false)
     }

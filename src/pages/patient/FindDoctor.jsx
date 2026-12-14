@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Search,
   Stethoscope,
@@ -49,7 +50,7 @@ export default function FindDoctor() {
       setDoctors(Array.isArray(data) ? data : [])
     } catch (err) {
       console.error('Failed to load doctors:', err)
-      setError('Unable to load doctors registry.')
+      setError(extractErrorMessage(err, 'Unable to load doctors registry.'))
     } finally {
       setLoading(false)
     }

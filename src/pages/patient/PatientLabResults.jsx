@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Activity,
   Search,
@@ -30,7 +31,7 @@ export default function PatientLabResults() {
       setLabResults(Array.isArray(data) ? data : [])
     } catch (err) {
       console.error('Failed to load lab results:', err)
-      setError('Unable to load clinical diagnostic lab results.')
+      setError(extractErrorMessage(err, 'Unable to load clinical diagnostic lab results.'))
     } finally {
       setLoading(false)
     }

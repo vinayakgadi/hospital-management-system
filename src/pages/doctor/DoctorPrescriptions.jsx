@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorPrescriptions() {
   const { user } = useAuth()
@@ -55,7 +56,7 @@ export default function DoctorPrescriptions() {
       setPrescriptions(Array.isArray(res.data) ? res.data : (res.data.prescriptions || []))
     } catch (err) {
       console.error('Failed to load prescriptions:', err)
-      setError(err.response?.data?.error || 'Failed to load prescriptions.')
+      setError(extractErrorMessage(err, 'Failed to load prescriptions.'))
     } finally {
       setLoading(false)
     }
@@ -106,7 +107,7 @@ export default function DoctorPrescriptions() {
       fetchPrescriptions()
     } catch (err) {
       console.error('Failed to issue prescription:', err)
-      showToast(err.response?.data?.error || 'Failed to issue prescription.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to issue prescription.'), 'danger')
     } finally {
       setSubmitting(false)
     }

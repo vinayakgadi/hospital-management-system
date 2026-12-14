@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Pill,
   Search,
@@ -35,7 +36,7 @@ export default function PatientPrescriptions() {
       setPrescriptions(Array.isArray(data) ? data : [])
     } catch (err) {
       console.error('Failed to load prescriptions:', err)
-      setError('Unable to retrieve prescription records.')
+      setError(extractErrorMessage(err, 'Unable to retrieve prescription records.'))
     } finally {
       setLoading(false)
     }

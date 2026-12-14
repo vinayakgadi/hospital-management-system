@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   FileText,
   Search,
@@ -48,7 +49,7 @@ export default function PatientMedicalRecords() {
       setRecords(Array.isArray(data) ? data : [])
     } catch (err) {
       console.error('Failed to load patient medical records:', err)
-      setError('Unable to retrieve finalized clinical consultation records.')
+      setError(extractErrorMessage(err, 'Unable to retrieve finalized clinical consultation records.'))
     } finally {
       setLoading(false)
     }
@@ -84,7 +85,7 @@ export default function PatientMedicalRecords() {
       setShowCorrectionModal(false)
     } catch (err) {
       console.error('Failed to submit correction request:', err)
-      setCorrectionError(err.response?.data?.error || 'Failed to submit correction request.')
+      setCorrectionError(extractErrorMessage(err, 'Failed to submit correction request.'))
     } finally {
       setSubmittingCorrection(false)
     }

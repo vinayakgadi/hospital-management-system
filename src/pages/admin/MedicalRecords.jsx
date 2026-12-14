@@ -20,6 +20,7 @@ import MedicalRecordsTable from '../../components/medical-records/MedicalRecords
 import MedicalRecordForm from '../../components/medical-records/MedicalRecordForm.jsx'
 import MedicalRecordDetails from '../../components/medical-records/MedicalRecordDetails.jsx'
 import PatientMedicalHistory from '../../components/medical-records/PatientMedicalHistory.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function MedicalRecords() {
   // Summary Stats
@@ -197,7 +198,7 @@ export default function MedicalRecords() {
       }
     } catch (err) {
       console.error('Failed to save medical record:', err)
-      showToast(err.response?.data?.error || 'Failed to save medical record.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to save medical record.'), 'danger')
     } finally {
       setIsSubmittingForm(false)
     }
@@ -240,7 +241,7 @@ export default function MedicalRecords() {
       fetchRecords()
     } catch (err) {
       console.error('Failed to finalize record:', err)
-      showToast(err.response?.data?.error || 'Failed to finalize record.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to finalize record.'), 'danger')
     } finally {
       setFinalizing(false)
     }

@@ -1,5 +1,6 @@
 import { Component } from 'react'
 import { AlertCircle, RefreshCw, LogOut } from 'lucide-react'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default class ErrorBoundary extends Component {
   constructor(props) {
@@ -42,7 +43,10 @@ export default class ErrorBoundary extends Component {
             </div>
             <h4 className="fw-bold text-dark mb-2">Unable to Render View</h4>
             <p className="text-muted small mb-4">
-              {this.state.error?.message || 'An unexpected error occurred while loading the dashboard.'}
+              {extractErrorMessage(
+                this.state.error,
+                'An unexpected error occurred while loading the dashboard.'
+              )}
             </p>
             <div className="d-flex flex-wrap justify-content-center gap-2">
               <button

@@ -14,6 +14,7 @@ import {
   Eye,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function CreatePrescriptionModal({ onClose, onSuccess }) {
   const [patients, setPatients] = useState([])
@@ -59,7 +60,7 @@ export default function CreatePrescriptionModal({ onClose, onSuccess }) {
         }
       } catch (err) {
         console.error('Failed to load doctors/patients:', err)
-        setError('Failed to load patient and doctor directories.')
+        setError(extractErrorMessage(err, 'Failed to load patient and doctor directories.'))
       } finally {
         setLoadingInitial(false)
       }
@@ -169,7 +170,7 @@ export default function CreatePrescriptionModal({ onClose, onSuccess }) {
       onClose()
     } catch (err) {
       console.error('Failed to create prescription:', err)
-      setError(err.response?.data?.error || 'Failed to issue prescription order.')
+      setError(extractErrorMessage(err, 'Failed to issue prescription order.'))
     } finally {
       setSubmitting(false)
     }

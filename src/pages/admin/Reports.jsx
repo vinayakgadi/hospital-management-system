@@ -36,6 +36,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import { reportsService } from '../../services/reportsService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 // Color palettes for HealthPulse SaaS theme
 const COLORS = ['#0284c7', '#06b6d4', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#64748b']
@@ -121,7 +122,7 @@ export default function Reports() {
       setRecordsData(recRes)
     } catch (err) {
       console.error('Failed to load reports data:', err)
-      setErrorMessage(err.response?.data?.error || 'Unable to retrieve real-time report analytics. Please try again.')
+      setErrorMessage(extractErrorMessage(err, 'Unable to retrieve real-time report analytics. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -139,7 +140,7 @@ export default function Reports() {
       showToast(`Exported ${type} dataset as CSV successfully.`)
     } catch (err) {
       console.error('Failed to export CSV:', err)
-      setErrorMessage('Export failed. Please check network connection and try again.')
+      setErrorMessage(extractErrorMessage(err, 'Export failed. Please check network connection and try again.'))
     } finally {
       setExporting(false)
     }

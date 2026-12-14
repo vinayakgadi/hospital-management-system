@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import { X, UserPlus, Mail, Lock, Phone, Stethoscope, Loader2, AlertCircle } from 'lucide-react'
 
 export default function RegisterDoctorModal({ isOpen, onClose, onDoctorRegistered }) {
@@ -40,7 +41,7 @@ export default function RegisterDoctorModal({ isOpen, onClose, onDoctorRegistere
       })
     } catch (err) {
       console.error('Failed to register doctor:', err)
-      setError(err.response?.data?.error || 'Failed to register physician. Check email uniqueness.')
+      setError(extractErrorMessage(err, 'Failed to register physician. Check email uniqueness.'))
     } finally {
       setSubmitting(false)
     }

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import { Users, UserPlus, Calendar, Activity, TrendingUp, AlertCircle } from 'lucide-react'
 
 export default function StatCards({ refreshTrigger }) {
@@ -23,7 +24,7 @@ export default function StatCards({ refreshTrigger }) {
       .catch((err) => {
         if (axios.isCancel(err) || err.name === 'CanceledError') return
         console.error('Failed to fetch stats:', err)
-        setError('Unable to load metrics')
+        setError(extractErrorMessage(err, 'Unable to load metrics'))
         setLoading(false)
       })
   }, [])

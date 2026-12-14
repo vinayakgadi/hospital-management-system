@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { patientService } from '../../services/patientService.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   ShieldCheck,
   Lock,
@@ -61,7 +62,7 @@ export default function PatientSettings() {
       setConfirmPassword('')
     } catch (err) {
       console.error('Password change error:', err)
-      setFormError(err.response?.data?.error || 'Failed to change password. Please verify current password.')
+      setFormError(extractErrorMessage(err, 'Failed to change password. Please verify current password.'))
     } finally {
       setLoading(false)
     }

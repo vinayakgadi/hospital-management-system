@@ -57,8 +57,13 @@ from database import (
     get_db_connection,
     is_postgres_configured,
     get_active_db_engine,
-    test_database_connection
+    test_database_connection,
+    close_request_db_connection
 )
+
+@app.teardown_appcontext
+def cleanup_request_db(exception=None):
+    close_request_db_connection(exception)
 from firebase_auth import (
     verify_firebase_id_token,
     is_firebase_configured
@@ -2746,7 +2751,9 @@ def get_doctor_dashboard(current_user, doctor_id=None):
             "reason": r["reason"] or "General Consultation",
         }
         all_appointments.append(appt_item)
-        if str(r["appointment_date"]) == today_str:
+        raw_appt_date = r["appointment_date"]
+        appt_date_str = raw_appt_date.isoformat()[:10] if hasattr(raw_appt_date, "isoformat") else str(raw_appt_date or "")[:10]
+        if appt_date_str == today_str:
             today_appointments.append(appt_item)
 
     completed_count = len([a for a in all_appointments if a["status"] == "Completed"])
@@ -2759,17 +2766,39 @@ def get_doctor_dashboard(current_user, doctor_id=None):
         {"status": "Cancelled", "name": "Cancelled", "count": cancelled_count, "fill": "#f43f5e"},
     ]
 
-    # Weekly consultation trends for Recharts
-    consultation_trends = []
+    # Weekly consultation trends for Recharts (batched in 2 GROUP BY queries instead of 14-query loop)
     today = datetime.now()
+    start_str = (today - timedelta(days=6)).strftime("%Y-%m-%d")
+
+    cursor.execute("""
+        SELECT DATE(consultation_date) AS d, COUNT(*) AS cnt
+        FROM medical_records
+        WHERE doctor_id = ? AND consultation_date >= ?
+        GROUP BY DATE(consultation_date)
+    """, (target_doctor_id, start_str))
+    recs_by_day = {}
+    for row in cursor.fetchall():
+        d_val = row["d"]
+        key = d_val.isoformat()[:10] if hasattr(d_val, "isoformat") else str(d_val or "")[:10]
+        recs_by_day[key] = row["cnt"] or 0
+
+    cursor.execute("""
+        SELECT DATE(appointment_date) AS d, COUNT(*) AS cnt
+        FROM appointments
+        WHERE doctor_id = ? AND appointment_date >= ? AND status = 'Completed'
+        GROUP BY DATE(appointment_date)
+    """, (target_doctor_id, start_str))
+    done_by_day = {}
+    for row in cursor.fetchall():
+        d_val = row["d"]
+        key = d_val.isoformat()[:10] if hasattr(d_val, "isoformat") else str(d_val or "")[:10]
+        done_by_day[key] = row["cnt"] or 0
+
+    consultation_trends = []
     for i in range(6, -1, -1):
         dt = today - timedelta(days=i)
         d_str = dt.strftime("%Y-%m-%d")
-        cursor.execute("SELECT COUNT(*) FROM medical_records WHERE doctor_id = ? AND date(consultation_date) = date(?)", (target_doctor_id, d_str))
-        recs = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM appointments WHERE doctor_id = ? AND date(appointment_date) = date(?) AND status = 'Completed'", (target_doctor_id, d_str))
-        done = cursor.fetchone()[0]
-        total_day = (recs or 0) + (done or 0)
+        total_day = recs_by_day.get(d_str, 0) + done_by_day.get(d_str, 0)
         consultation_trends.append({
             "date": dt.strftime("%b %d"),
             "day": dt.strftime("%a"),
@@ -2833,24 +2862,24 @@ def get_doctor_patients(current_user):
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    cursor.execute("SELECT * FROM patients WHERE doctor_id = ? ORDER BY id DESC", (target_doctor_id,))
+    cursor.execute("""
+        SELECT p.*,
+               (SELECT MAX(mr.consultation_date) FROM medical_records mr WHERE mr.patient_id = p.id) AS last_consultation,
+               (SELECT COUNT(*) FROM appointments a WHERE a.patient_id = p.id) AS appointments_count
+        FROM patients p
+        WHERE p.doctor_id = ?
+        ORDER BY p.id DESC
+    """, (target_doctor_id,))
     rows = cursor.fetchall()
 
     patients_list = []
     for r in rows:
         p_dict = row_to_patient_dict(r)
-
-        # Get last consultation date from medical_records
-        cursor.execute("""
-            SELECT consultation_date FROM medical_records
-            WHERE patient_id = ? ORDER BY consultation_date DESC LIMIT 1
-        """, (r["id"],))
-        last_rec = cursor.fetchone()
-        p_dict["last_consultation"] = last_rec[0] if last_rec else "Pending initial visit"
-
-        # Count total appointments
-        cursor.execute("SELECT COUNT(*) FROM appointments WHERE patient_id = ?", (r["id"],))
-        p_dict["appointments_count"] = cursor.fetchone()[0]
+        last_rec = r["last_consultation"]
+        if hasattr(last_rec, "isoformat"):
+            last_rec = last_rec.isoformat()[:10]
+        p_dict["last_consultation"] = last_rec if last_rec else "Pending initial visit"
+        p_dict["appointments_count"] = r["appointments_count"] or 0
 
         # Apply search and condition filters
         matches_q = (
@@ -2991,12 +3020,14 @@ def get_doctor_appointments(current_user):
             "created_at": r["created_at"],
         }
 
-        # Date filter
-        if date_filter == "today" and appt["appointment_date"] != today_str:
+        # Date filter (normalize Postgres datetime.date to YYYY-MM-DD before comparing)
+        raw_d = appt["appointment_date"]
+        appt_d_str = raw_d.isoformat()[:10] if hasattr(raw_d, "isoformat") else str(raw_d or "")[:10]
+        if date_filter == "today" and appt_d_str != today_str:
             continue
-        elif date_filter == "upcoming" and appt["appointment_date"] < today_str:
+        elif date_filter == "upcoming" and appt_d_str < today_str:
             continue
-        elif date_filter == "past" and appt["appointment_date"] >= today_str:
+        elif date_filter == "past" and appt_d_str >= today_str:
             continue
 
         # Status filter
@@ -4175,7 +4206,7 @@ def get_doctor_notifications(current_user):
 def mark_doctor_notification_read(current_user, notif_id):
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?", (notif_id, current_user["id"]))
+    cursor.execute("UPDATE notifications SET is_read = TRUE WHERE id = ? AND user_id = ?", (notif_id, current_user["id"]))
     conn.commit()
     conn.close()
     return jsonify({"message": "Notification marked as read."})
@@ -4186,7 +4217,7 @@ def mark_doctor_notification_read(current_user, notif_id):
 def mark_all_doctor_notifications_read(current_user):
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ?", (current_user["id"],))
+    cursor.execute("UPDATE notifications SET is_read = TRUE WHERE user_id = ?", (current_user["id"],))
     conn.commit()
     conn.close()
     return jsonify({"message": "All notifications marked as read."})
@@ -4315,41 +4346,21 @@ def build_patient_dashboard_response(patient_id, current_user):
         "phone": "555-0101"
     }
 
-    # Summary Metrics
-    # 1. Upcoming Appointments Count
+    # Summary Metrics (combined in 1 round-trip)
     cursor.execute("""
-        SELECT COUNT(*) as count FROM appointments
-        WHERE patient_id = ? AND status NOT IN ('Cancelled', 'Completed')
-    """, (patient_id,))
-    upcoming_appts_count = cursor.fetchone()["count"]
-
-    # 2. Finalized Records Count (Patients only see finalized records)
-    cursor.execute("""
-        SELECT COUNT(*) as count FROM medical_records
-        WHERE patient_id = ? AND status = 'Finalized'
-    """, (patient_id,))
-    finalized_records_count = cursor.fetchone()["count"]
-
-    # 3. Active Prescriptions Count
-    cursor.execute("""
-        SELECT COUNT(*) as count FROM prescriptions
-        WHERE patient_id = ? AND (status = 'Active' OR status IS NULL)
-    """, (patient_id,))
-    active_prescriptions_count = cursor.fetchone()["count"]
-
-    # 4. Lab Results Count
-    cursor.execute("""
-        SELECT COUNT(*) as count FROM lab_results
-        WHERE patient_id = ?
-    """, (patient_id,))
-    lab_results_count = cursor.fetchone()["count"]
-
-    # 5. Unread Notifications Count
-    cursor.execute("""
-        SELECT COUNT(*) as count FROM notifications
-        WHERE user_id = ? AND (is_read = FALSE OR is_read IS NULL)
-    """, (current_user["id"],))
-    unread_notifs_count = cursor.fetchone()["count"]
+        SELECT
+            (SELECT COUNT(*) FROM appointments WHERE patient_id = ? AND status NOT IN ('Cancelled', 'Completed')) AS upcoming_appts_count,
+            (SELECT COUNT(*) FROM medical_records WHERE patient_id = ? AND status = 'Finalized') AS finalized_records_count,
+            (SELECT COUNT(*) FROM prescriptions WHERE patient_id = ? AND (status = 'Active' OR status IS NULL)) AS active_prescriptions_count,
+            (SELECT COUNT(*) FROM lab_results WHERE patient_id = ?) AS lab_results_count,
+            (SELECT COUNT(*) FROM notifications WHERE user_id = ? AND (is_read = FALSE OR is_read IS NULL)) AS unread_notifs_count
+    """, (patient_id, patient_id, patient_id, patient_id, current_user["id"]))
+    metrics_row = cursor.fetchone()
+    upcoming_appts_count = metrics_row["upcoming_appts_count"] or 0
+    finalized_records_count = metrics_row["finalized_records_count"] or 0
+    active_prescriptions_count = metrics_row["active_prescriptions_count"] or 0
+    lab_results_count = metrics_row["lab_results_count"] or 0
+    unread_notifs_count = metrics_row["unread_notifs_count"] or 0
 
     # Next upcoming appointment
     cursor.execute("""

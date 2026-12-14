@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 const DEFAULT_DAYS = [
   'Monday',
@@ -58,7 +59,7 @@ export default function DoctorSchedule() {
       }
     } catch (err) {
       console.error('Failed to load schedule:', err)
-      setError(err.response?.data?.error || 'Failed to load doctor schedule.')
+      setError(extractErrorMessage(err, 'Failed to load doctor schedule.'))
     } finally {
       setLoading(false)
     }
@@ -99,7 +100,7 @@ export default function DoctorSchedule() {
       fetchSchedule()
     } catch (err) {
       console.error('Failed to update schedule:', err)
-      showToast(err.response?.data?.error || 'Failed to update schedule.', 'danger')
+      showToast(extractErrorMessage(err, 'Failed to update schedule.'), 'danger')
     } finally {
       setSaving(false)
     }
