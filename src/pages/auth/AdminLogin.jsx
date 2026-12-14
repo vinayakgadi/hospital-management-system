@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   ShieldAlert,
   Mail,
@@ -70,7 +71,7 @@ export default function AdminLogin() {
     if (res.success) {
       navigate('/admin/dashboard', { replace: true })
     } else {
-      setFormError(res.error || 'Authentication failed. Please verify admin credentials.')
+      setFormError(extractErrorMessage(res.error, 'Authentication failed. Please verify admin credentials.'))
     }
   }
 
@@ -84,7 +85,7 @@ export default function AdminLogin() {
     if (res.success) {
       navigate('/admin/dashboard', { replace: true })
     } else {
-      setFormError(res.error || 'Google administrator authentication failed.')
+      setFormError(extractErrorMessage(res.error, 'Google administrator authentication failed.'))
     }
   }
 
@@ -106,7 +107,7 @@ export default function AdminLogin() {
     if (res.success) {
       setResetMessage(res.message || `Password reset link sent to ${resetEmail}. Check your inbox.`)
     } else {
-      setResetError(res.error || 'Failed to dispatch password reset email.')
+      setResetError(extractErrorMessage(res.error, 'Failed to dispatch password reset email.'))
     }
   }
 

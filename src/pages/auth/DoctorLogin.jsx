@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 import {
   Stethoscope,
   Mail,
@@ -68,7 +69,7 @@ export default function DoctorLogin() {
     if (res.success) {
       navigate('/doctor/dashboard', { replace: true })
     } else {
-      setFormError(res.error || 'Authentication failed. Please verify doctor credentials.')
+      setFormError(extractErrorMessage(res.error, 'Authentication failed. Please verify doctor credentials.'))
     }
   }
 
@@ -82,7 +83,7 @@ export default function DoctorLogin() {
     if (res.success) {
       navigate('/doctor/dashboard', { replace: true })
     } else {
-      setFormError(res.error || 'Google doctor authentication failed.')
+      setFormError(extractErrorMessage(res.error, 'Google doctor authentication failed.'))
     }
   }
 
@@ -104,7 +105,7 @@ export default function DoctorLogin() {
     if (res.success) {
       setResetMessage(res.message || `Password reset link sent to ${resetEmail}. Check your inbox.`)
     } else {
-      setResetError(res.error || 'Failed to dispatch password reset email.')
+      setResetError(extractErrorMessage(res.error, 'Failed to dispatch password reset email.'))
     }
   }
 

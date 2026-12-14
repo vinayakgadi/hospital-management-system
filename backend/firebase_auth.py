@@ -27,6 +27,15 @@ logger = logging.getLogger("healthpulse.firebase")
 if not logger.handlers:
     logging.basicConfig(level=logging.INFO)
 
+try:
+    from google.oauth2 import id_token as google_id_token
+    from google.auth.transport import requests as google_auth_requests
+    GOOGLE_AUTH_AVAILABLE = True
+except ImportError:
+    google_id_token = None
+    google_auth_requests = None
+    GOOGLE_AUTH_AVAILABLE = False
+
 # Optional Firebase Admin SDK
 FIREBASE_ADMIN_AVAILABLE = False
 firebase_app = None
@@ -184,5 +193,26 @@ def verify_firebase_id_token(token_string: str) -> Optional[Dict[str, Any]]:
                 logger.warning(f"[Firebase] Second-pass live token verification failed: {inner_err}")
                 return None
 
-    logger.warning("[Firebase] Token verification requested but Firebase Admin is not initialized and token is not mock.")
+    logger.warning("[Firebase] Token verification requested without firebase_admin; trying google-auth fallback.")
+    if GOOGLE_AUTH_AVAILABLE and google_id_token is not None:
+        try:
+            req = google_auth_requests.Request()
+            decoded_claims = google_id_token.verify_firebase_token(
+                token_string,
+                req,
+                audience=PROJECT_ID or None,
+            )
+            if decoded_claims:
+                return {
+                    "uid": decoded_claims.get("user_id") or decoded_claims.get("sub"),
+                    "email": (decoded_claims.get("email") or "").lower(),
+                    "email_verified": bool(decoded_claims.get("email_verified", False)),
+                    "name": decoded_claims.get("name") or decoded_claims.get("email", "").split("@")[0].title(),
+                    "picture": decoded_claims.get("picture"),
+                    "firebase": decoded_claims.get("firebase", {}),
+                    "mock": False
+                }
+        except Exception as g_err:
+            logger.warning(f"[Firebase] google-auth Firebase token verification failed: {g_err}")
+
     return None

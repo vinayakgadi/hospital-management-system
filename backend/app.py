@@ -8,6 +8,7 @@ import json
 import math
 import io
 import csv
+import threading
 import time
 from datetime import datetime, timedelta
 from functools import wraps
@@ -33,11 +34,30 @@ def handle_unhandled_exception(err):
     traceback.print_exc()
     return jsonify({"error": f"Internal server error: {str(err)}"}), 500
 
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED = False
+
+
+def _ensure_db_initialized_once():
+    """Runs idempotent DB schema check once per worker without failing module import."""
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
+    with _DB_INIT_LOCK:
+        if _DB_INITIALIZED:
+            return
+        init_db()
+        _DB_INITIALIZED = True
+
+
 @app.before_request
 def before_request_perf():
     g.start_time = time.time()
     g.db_query_time = 0.0
     g.db_query_count = 0
+    if os.getenv("VERCEL") and not _DB_INITIALIZED and request.path.startswith("/api/"):
+        if request.path not in ("/api/system/database-status", "/api/health"):
+            _ensure_db_initialized_once()
 
 @app.after_request
 def after_request_perf(response):
@@ -535,6 +555,11 @@ def init_db():
             except Exception as init_err:
                 print(f"[WARN] PostgreSQL auto-init notice: {init_err}")
             return
+
+    if os.getenv("VERCEL"):
+        # On Vercel serverless, PostgreSQL is required; never touch read-only local SQLite
+        print("[WARN] PostgreSQL URL env var not configured on Vercel; skipping SQLite init.")
+        return
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1267,8 +1292,9 @@ def row_to_prescription_dict(row):
     }
 
 
-# Initialize DB on startup
-init_db()
+# Defer heavy/network DB initialization on Vercel until first request so WSGI boot never fails
+if not os.getenv("VERCEL"):
+    init_db()
 
 
 # ---------------------------------------------------------
@@ -1491,22 +1517,42 @@ def auth_login():
 
     # Fallback check for legacy admin credentials
     if not user and (email in ["admin@healthpulse.com", "admin"] and password in ["admin123", "admin"]):
-        cursor.execute("SELECT * FROM users WHERE role = 'admin' LIMIT 1")
+        cursor.execute("""
+            SELECT u.id, u.name, u.email, u.password_hash, u.role, u.is_active,
+                   NULL as doctor_id, NULL as doctor_specialization, NULL as patient_id
+            FROM users u
+            WHERE LOWER(u.role) = 'admin'
+            LIMIT 1
+        """)
         user = cursor.fetchone()
 
     # Fallback check for doctor / patient directly in doctors / patients table if not yet synced
     if not user:
-        cursor.execute("SELECT * FROM doctors WHERE LOWER(email) = ?", (email,))
+        cursor.execute("SELECT user_id FROM doctors WHERE LOWER(email) = ?", (email,))
         doc_match = cursor.fetchone()
-        if doc_match:
-            cursor.execute("SELECT * FROM users WHERE id = ?", (doc_match["user_id"],))
+        if doc_match and doc_match["user_id"]:
+            cursor.execute("""
+                SELECT u.id, u.name, u.email, u.password_hash, u.role, u.is_active,
+                       d.id as doctor_id, d.specialization as doctor_specialization,
+                       NULL as patient_id
+                FROM users u
+                LEFT JOIN doctors d ON d.user_id = u.id OR LOWER(d.email) = LOWER(u.email)
+                WHERE u.id = ?
+            """, (doc_match["user_id"],))
             user = cursor.fetchone()
 
     if not user:
-        cursor.execute("SELECT * FROM patients WHERE LOWER(email) = ?", (email,))
+        cursor.execute("SELECT user_id FROM patients WHERE LOWER(email) = ?", (email,))
         pat_match = cursor.fetchone()
-        if pat_match:
-            cursor.execute("SELECT * FROM users WHERE id = ?", (pat_match["user_id"],))
+        if pat_match and pat_match["user_id"]:
+            cursor.execute("""
+                SELECT u.id, u.name, u.email, u.password_hash, u.role, u.is_active,
+                       NULL as doctor_id, NULL as doctor_specialization,
+                       p.id as patient_id
+                FROM users u
+                LEFT JOIN patients p ON p.user_id = u.id OR LOWER(p.email) = LOWER(u.email)
+                WHERE u.id = ?
+            """, (pat_match["user_id"],))
             user = cursor.fetchone()
 
     # Generic invalid credentials message to prevent email enumeration
@@ -1514,12 +1560,14 @@ def auth_login():
         conn.close()
         return jsonify({"error": "Invalid email address or password."}), 401
 
+    user = dict(user)
+
     # Verify Password Hash
     is_valid_pw = False
-    stored_hash = user["password_hash"]
+    stored_hash = user.get("password_hash") or ""
     if stored_hash.startswith("pbkdf2:sha256:") or stored_hash.startswith("scrypt:"):
         is_valid_pw = check_password_hash(stored_hash, password)
-    else:
+    elif stored_hash:
         is_valid_pw = (stored_hash == password)
 
     if not is_valid_pw:
@@ -1555,12 +1603,12 @@ def auth_login():
     # Prepare response payload
     user_payload = {
         "id": user["id"],
-        "name": user["name"],
+        "name": user.get("name") or "User",
         "email": user["email"],
         "role": user_role,
-        "doctor_id": user["doctor_id"] if user_role == "doctor" else None,
-        "patient_id": user["patient_id"] if user_role == "patient" else None,
-        "avatar": user["name"][:2].upper()
+        "doctor_id": user.get("doctor_id") if user_role == "doctor" else None,
+        "patient_id": user.get("patient_id") if user_role == "patient" else None,
+        "avatar": (user.get("name") or "US")[:2].upper()
     }
 
     log_activity(
@@ -1697,12 +1745,18 @@ def auth_firebase_login():
             """, (patient_name, email, True, firebase_uid))
             new_user_id = cursor.lastrowid
 
+            cursor.execute("SELECT id, name, specialization FROM doctors ORDER BY id ASC LIMIT 1")
+            default_doc = cursor.fetchone()
+            def_doc_id = default_doc["id"] if default_doc else None
+            def_doc_name = default_doc["name"] if default_doc else "Unassigned"
+            def_doc_spec = default_doc["specialization"] if default_doc else "General Care"
+
             cursor.execute("""
                 INSERT INTO patients (
                     user_id, name, weight, gender, age, email, password, disease,
                     doctor_id, doctor_name, doctor_specialization, role
-                ) VALUES (?, ?, ?, ?, ?, ?, 'FIREBASE_MANAGED_AUTH', ?, 1, 'Dr. Satya Deep', 'Cardiology', 'Patient')
-            """, (new_user_id, patient_name, weight, gender, age, email, disease))
+                ) VALUES (?, ?, ?, ?, ?, ?, 'FIREBASE_MANAGED_AUTH', ?, ?, ?, ?, 'Patient')
+            """, (new_user_id, patient_name, weight, gender, age, email, disease, def_doc_id, def_doc_name, def_doc_spec))
             new_patient_id = cursor.lastrowid
             conn.commit()
 
@@ -1970,13 +2024,19 @@ def auth_register_patient():
         """, (name, email, pw_hash, True, firebase_uid))
         new_user_id = cursor.lastrowid
 
+        cursor.execute("SELECT id, name, specialization FROM doctors ORDER BY id ASC LIMIT 1")
+        default_doc = cursor.fetchone()
+        def_doc_id = default_doc["id"] if default_doc else None
+        def_doc_name = default_doc["name"] if default_doc else "Unassigned"
+        def_doc_spec = default_doc["specialization"] if default_doc else "General Care"
+
         # Insert corresponding patient record linked with user_id
         cursor.execute("""
             INSERT INTO patients (
                 user_id, name, weight, gender, age, email, password, disease,
                 doctor_id, doctor_name, doctor_specialization, role
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'Dr. Satya Deep', 'Cardiology', 'Patient')
-        """, (new_user_id, name, weight, gender, age, email, pw_hash, disease))
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Patient')
+        """, (new_user_id, name, weight, gender, age, email, pw_hash, disease, def_doc_id, def_doc_name, def_doc_spec))
         new_patient_id = cursor.lastrowid
 
         conn.commit()

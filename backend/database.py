@@ -19,14 +19,57 @@ try:
 except ImportError:
     pass
 
-DATABASE_URL = (
-    os.getenv("DATABASE_URL")
-    or os.getenv("POSTGRES_URL")
-    or os.getenv("POSTGRES_URL_NON_POOLING")
-    or os.getenv("POSTGRES_PRISMA_URL")
-    or os.getenv("NEON_DATABASE_URL")
-    or ""
-).strip()
+from urllib.parse import quote_plus
+
+def _normalize_postgres_dsn(raw_url):
+    """Normalizes postgres:// -> postgresql:// and ensures sslmode=require for Neon hosts."""
+    url = (raw_url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://") and "neon.tech" in url and "sslmode=" not in url:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}sslmode=require"
+    return url
+
+
+def _get_postgres_dsn_candidates():
+    """Returns ordered list of configured PostgreSQL DSNs (pooled first, then unpooled fallbacks)."""
+    raw_vars = [
+        os.getenv("DATABASE_URL"),
+        os.getenv("POSTGRES_URL"),
+        os.getenv("DATABASE_URL_UNPOOLED"),
+        os.getenv("POSTGRES_URL_NON_POOLING"),
+        os.getenv("POSTGRES_PRISMA_URL"),
+        os.getenv("NEON_DATABASE_URL"),
+    ]
+    candidates = []
+    for val in raw_vars:
+        norm = _normalize_postgres_dsn(val)
+        if norm and (norm.startswith("postgresql://") or norm.startswith("postgres://")) and norm not in candidates:
+            candidates.append(norm)
+
+    # Fallback if only individual PG* variables were injected
+    if not candidates and os.getenv("PGHOST") and os.getenv("PGUSER") and os.getenv("PGDATABASE"):
+        pg_user = quote_plus(os.getenv("PGUSER", ""))
+        pg_pass = quote_plus(os.getenv("PGPASSWORD", ""))
+        pg_host = os.getenv("PGHOST", "").strip()
+        pg_port = os.getenv("PGPORT", "5432").strip() or "5432"
+        pg_db = os.getenv("PGDATABASE", "").strip()
+        auth = f"{pg_user}:{pg_pass}@" if pg_pass else f"{pg_user}@"
+        pg_url = _normalize_postgres_dsn(f"postgresql://{auth}{pg_host}:{pg_port}/{pg_db}")
+        if pg_url:
+            candidates.append(pg_url)
+    return candidates
+
+
+def _resolve_database_url():
+    candidates = _get_postgres_dsn_candidates()
+    return candidates[0] if candidates else ""
+
+
+DATABASE_URL = _resolve_database_url()
 SQLITE_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patients.db")
 
 # Optional psycopg2 import
@@ -51,8 +94,8 @@ def _record_query_time(elapsed_sec):
 
 
 def is_postgres_configured():
-    """Returns True if DATABASE_URL is set to a PostgreSQL connection string."""
-    return bool(DATABASE_URL and (DATABASE_URL.startswith("postgresql://") or DATABASE_URL.startswith("postgres://")))
+    """Returns True if any PostgreSQL URL or PG* configuration is set."""
+    return bool(_get_postgres_dsn_candidates())
 
 
 def get_active_db_engine():
@@ -245,13 +288,27 @@ def get_postgres_pool(minconn=None, maxconn=None):
         maxconn = 5 if os.getenv("VERCEL") else 20
     if _POSTGRES_POOL is None:
         with _POOL_LOCK:
-            if _POSTGRES_POOL is None and is_postgres_configured() and PSYCOPG2_AVAILABLE:
-                _POSTGRES_POOL = psycopg2.pool.ThreadedConnectionPool(
-                    minconn=minconn,
-                    maxconn=maxconn,
-                    dsn=DATABASE_URL,
-                    connect_timeout=10
-                )
+            dsn = _resolve_database_url()
+            if _POSTGRES_POOL is None and dsn and PSYCOPG2_AVAILABLE:
+                try:
+                    _POSTGRES_POOL = psycopg2.pool.ThreadedConnectionPool(
+                        minconn=minconn,
+                        maxconn=maxconn,
+                        dsn=dsn,
+                        connect_timeout=10
+                    )
+                except Exception as pool_err:
+                    if "channel_binding" in str(pool_err).lower() or "invalid" in str(pool_err).lower():
+                        cleaned_dsn = re.sub(r"([?&])channel_binding=[^&]*&?", r"\1", dsn).rstrip("?&")
+                        if cleaned_dsn and cleaned_dsn != dsn:
+                            _POSTGRES_POOL = psycopg2.pool.ThreadedConnectionPool(
+                                minconn=minconn,
+                                maxconn=maxconn,
+                                dsn=cleaned_dsn,
+                                connect_timeout=10
+                            )
+                            return _POSTGRES_POOL
+                    raise pool_err
     return _POSTGRES_POOL
 
 
@@ -321,15 +378,30 @@ def close_request_db_connection(exception=None):
 
 
 def _connect_postgres_dsn():
-    """Connects to PostgreSQL, retrying without channel_binding if container libpq rejects it."""
-    try:
-        return psycopg2.connect(DATABASE_URL, connect_timeout=10)
-    except Exception as first_err:
-        if "channel_binding" in str(first_err).lower() or "invalid" in str(first_err).lower():
-            cleaned_dsn = re.sub(r"([?&])channel_binding=[^&]*&?", r"\1", DATABASE_URL).rstrip("?&")
-            if cleaned_dsn and cleaned_dsn != DATABASE_URL:
-                return psycopg2.connect(cleaned_dsn, connect_timeout=10)
-        raise first_err
+    """
+    Connects to PostgreSQL across configured DSN candidates (pooled -> unpooled),
+    automatically retrying without channel_binding if container libpq rejects it.
+    """
+    candidates = _get_postgres_dsn_candidates()
+    if not candidates:
+        raise RuntimeError(
+            "PostgreSQL DATABASE_URL / POSTGRES_URL / DATABASE_URL_UNPOOLED is not configured."
+        )
+
+    last_err = None
+    for dsn in candidates:
+        try:
+            return psycopg2.connect(dsn, connect_timeout=10)
+        except Exception as err:
+            last_err = err
+            if "channel_binding" in str(err).lower() or "invalid" in str(err).lower():
+                cleaned_dsn = re.sub(r"([?&])channel_binding=[^&]*&?", r"\1", dsn).rstrip("?&")
+                if cleaned_dsn and cleaned_dsn != dsn:
+                    try:
+                        return psycopg2.connect(cleaned_dsn, connect_timeout=10)
+                    except Exception as inner_err:
+                        last_err = inner_err
+    raise last_err
 
 
 def get_db_connection():
@@ -399,7 +471,7 @@ def test_database_connection():
     engine = get_active_db_engine()
     result = {
         "engine": engine,
-        "database_url_configured": bool(DATABASE_URL),
+        "database_url_configured": bool(is_postgres_configured()),
         "connected": False,
         "error": None,
         "details": {}
