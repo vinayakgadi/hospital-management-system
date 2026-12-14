@@ -1,4 +1,6 @@
 import os
+import sys
+import traceback
 import sqlite3
 import secrets
 import re
@@ -12,10 +14,24 @@ from functools import wraps
 from flask import Flask, request, jsonify, make_response, g, redirect
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.exceptions import HTTPException
+
+# Ensure backend directory is always on sys.path (critical for Vercel Serverless cwd)
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
 app = Flask(__name__)
 # Enable CORS for all routes and origins with support for authorization headers
 CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
+
+@app.errorhandler(Exception)
+def handle_unhandled_exception(err):
+    if isinstance(err, HTTPException):
+        return jsonify({"error": err.description or str(err)}), err.code
+    print(f"[ERROR] Unhandled server exception on {request.method} {request.path}: {err}")
+    traceback.print_exc()
+    return jsonify({"error": f"Internal server error: {str(err)}"}), 500
 
 @app.before_request
 def before_request_perf():

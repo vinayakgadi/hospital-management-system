@@ -30,6 +30,7 @@ import {
 } from 'recharts'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { API_BASE_URL } from '../../config.js'
+import { extractErrorMessage } from '../../utils/errorUtils.js'
 
 export default function DoctorDashboard() {
   const { user } = useAuth()
@@ -53,7 +54,7 @@ export default function DoctorDashboard() {
       setData(res.data)
     } catch (err) {
       console.error('Failed to load doctor dashboard:', err)
-      setError(err.response?.data?.error || 'Unable to load clinical dashboard data.')
+      setError(extractErrorMessage(err, 'Unable to load clinical dashboard data.'))
     } finally {
       setLoading(false)
     }

@@ -295,12 +295,24 @@ class PostgresConnectionWrapper:
                 pass
 
 
+def _connect_postgres_dsn():
+    """Connects to PostgreSQL, retrying without channel_binding if container libpq rejects it."""
+    try:
+        return psycopg2.connect(DATABASE_URL, connect_timeout=10)
+    except Exception as first_err:
+        if "channel_binding" in str(first_err).lower() or "invalid" in str(first_err).lower():
+            cleaned_dsn = re.sub(r"([?&])channel_binding=[^&]*&?", r"\1", DATABASE_URL).rstrip("?&")
+            if cleaned_dsn and cleaned_dsn != DATABASE_URL:
+                return psycopg2.connect(cleaned_dsn, connect_timeout=10)
+        raise first_err
+
+
 def get_db_connection():
     """
     Returns an active database connection:
-    - If PostgreSQL is configured, borrows an existing warm connection from ThreadedConnectionPool.
-    - Automatic connection health recovery if an idle connection dropped.
-    - Otherwise connects to SQLite patients.db.
+    - If PostgreSQL is configured, borrows an existing warm connection from ThreadedConnectionPool
+      (or opens a clean per-request connection on Vercel serverless to avoid frozen sockets).
+    - Otherwise connects to SQLite patients.db (disallowed on read-only Vercel serverless).
     """
     if is_postgres_configured():
         if not PSYCOPG2_AVAILABLE:
@@ -308,35 +320,38 @@ def get_db_connection():
                 "PostgreSQL is configured in DATABASE_URL, but 'psycopg2' is not installed. "
                 "Run: pip install psycopg2-binary"
             )
-        pool = get_postgres_pool()
-        if pool is not None:
-            for attempt in range(3):
-                try:
-                    raw_conn = pool.getconn()
-                    if raw_conn.closed != 0:
-                        pool.putconn(raw_conn, close=True)
-                        continue
-                    # Ping connection to ensure remote SSL connection hasn't been closed by cloud provider
+        if not os.getenv("VERCEL"):
+            pool = get_postgres_pool()
+            if pool is not None:
+                for attempt in range(3):
                     try:
-                        with raw_conn.cursor() as test_cur:
-                            test_cur.execute("SELECT 1;")
+                        raw_conn = pool.getconn()
+                        if raw_conn.closed != 0:
+                            pool.putconn(raw_conn, close=True)
+                            continue
+                        try:
+                            with raw_conn.cursor() as test_cur:
+                                test_cur.execute("SELECT 1;")
+                        except Exception:
+                            pool.putconn(raw_conn, close=True)
+                            continue
+                        return PostgresConnectionWrapper(raw_conn, pool=pool)
                     except Exception:
-                        pool.putconn(raw_conn, close=True)
-                        continue
-                    return PostgresConnectionWrapper(raw_conn, pool=pool)
-                except Exception:
-                    if attempt == 2:
-                        break
+                        if attempt == 2:
+                            break
         try:
-            raw_conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
+            raw_conn = _connect_postgres_dsn()
             return PostgresConnectionWrapper(raw_conn, pool=None)
         except Exception as e:
             raise ConnectionError(
-                f"Failed to connect to PostgreSQL database at {DATABASE_URL}.\n"
-                f"Error: {e}\n"
-                "Please ensure PostgreSQL is installed, running, and accessible, or check your DATABASE_URL in .env."
+                f"Failed to connect to PostgreSQL database: {e}. "
+                "Please ensure DATABASE_URL / POSTGRES_URL is set and Neon PostgreSQL is accessible."
             )
     else:
+        if os.getenv("VERCEL"):
+            raise RuntimeError(
+                "PostgreSQL DATABASE_URL / POSTGRES_URL is not configured in Vercel environment variables."
+            )
         conn = sqlite3.connect(SQLITE_DB_FILE)
         conn.row_factory = sqlite3.Row
         return conn

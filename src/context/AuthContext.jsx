@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import axios from 'axios'
 import { API_BASE_URL } from '../config.js'
+import { extractErrorMessage } from '../utils/errorUtils.js'
 import {
   signInWithFirebase,
   signInWithGoogle,
@@ -156,7 +157,7 @@ export function AuthProvider({ children }) {
       setCurrentUser(authData)
       return { success: true, authData }
     } else {
-      throw new Error((typeof res.data === 'object' && res.data?.error) || 'Authentication failed. Please verify credentials.')
+      throw new Error(extractErrorMessage(res?.data, 'Authentication failed. Please verify credentials.'))
     }
   }
 
@@ -188,14 +189,12 @@ export function AuthProvider({ children }) {
         msg = 'This account has been disabled. Please contact an administrator.'
       } else if (err.code === 'auth/too-many-requests') {
         msg = 'Too many failed login attempts. Please try again later.'
-      } else if (err.response?.data?.error) {
-        msg = err.response.data.error
-      } else if (err.response?.status === 401) {
+      } else if (err.response?.status === 401 && !err.response?.data?.error) {
         msg = 'Invalid email address or password.'
       } else if (err.response?.status === 403) {
-        msg = err.response.data?.error || 'Access Denied: You are not authorized for this portal.'
-      } else if (err.message && !err.message.includes('[object')) {
-        msg = err.message
+        msg = extractErrorMessage(err, 'Access Denied: You are not authorized for this portal.')
+      } else {
+        msg = extractErrorMessage(err, msg)
       }
 
       setError(msg)
@@ -229,12 +228,10 @@ export function AuthProvider({ children }) {
         msg = 'Google sign-in popup was closed before completing.'
       } else if (err.code === 'auth/cancelled-popup-request') {
         msg = 'Google sign-in was cancelled.'
-      } else if (err.response?.data?.error) {
-        msg = err.response.data.error
       } else if (err.response?.status === 403) {
-        msg = err.response.data?.error || 'Access Denied: Your Google account is not credentialed for this portal.'
-      } else if (err.message && !err.message.includes('[object')) {
-        msg = err.message
+        msg = extractErrorMessage(err, 'Access Denied: Your Google account is not credentialed for this portal.')
+      } else {
+        msg = extractErrorMessage(err, msg)
       }
 
       setError(msg)
@@ -273,10 +270,8 @@ export function AuthProvider({ children }) {
         msg = 'An account with this email address already exists. Please sign in.'
       } else if (err.code === 'auth/weak-password') {
         msg = 'Password should be at least 6 characters.'
-      } else if (err.response?.data?.error) {
-        msg = err.response.data.error
-      } else if (err.message) {
-        msg = err.message
+      } else {
+        msg = extractErrorMessage(err, msg)
       }
 
       setError(msg)
