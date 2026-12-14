@@ -314,21 +314,26 @@ def convert_val_for_pg(col_name, val):
 
 
 def migrate(target_url=None):
-    db_url = target_url or os.getenv("DATABASE_URL")
+    db_url = (
+        target_url
+        or os.getenv("DATABASE_URL_UNPOOLED")
+        or os.getenv("DATABASE_URL")
+        or os.getenv("POSTGRES_URL")
+    )
     if not db_url:
         print("\n" + "=" * 70)
-        print("[ERROR] DATABASE_URL is not set.")
+        print("[ERROR] DATABASE_URL / DATABASE_URL_UNPOOLED is not set.")
         print("=" * 70)
         print("Please configure your PostgreSQL connection string in backend/.env:")
-        print("  DATABASE_URL=postgresql://<username>:<password>@<host>:<port>/<database_name>")
+        print("  DATABASE_URL=postgresql://<username>:<password>@<host>/<database_name>?sslmode=require")
+        print("  DATABASE_URL_UNPOOLED=postgresql://<username>:<password>@<direct-host>/<database_name>?sslmode=require")
         print("\nOr provide it via command line argument:")
-        print("  python backend/migrate_to_postgres.py --url postgresql://postgres:postgres@localhost:5432/healthpulse_db")
+        print("  python backend/migrate_to_postgres.py --url postgresql://<user>:<password>@<host>/<database_name>")
         print("=" * 70)
         sys.exit(1)
 
     print("\n" + "=" * 70)
     print("HealthPulse: Migrating SQLite Database -> PostgreSQL")
-    print(f"Target URL: {db_url.split('@')[-1] if '@' in db_url else db_url}")
     print("=" * 70)
 
     # 1. Back up SQLite database

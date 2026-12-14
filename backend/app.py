@@ -30,9 +30,10 @@ CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
 def handle_unhandled_exception(err):
     if isinstance(err, HTTPException):
         return jsonify({"error": err.description or str(err)}), err.code
-    print(f"[ERROR] Unhandled server exception on {request.method} {request.path}: {err}")
+    safe_msg = _redact_dsn(err)
+    print(f"[ERROR] Unhandled server exception on {request.method} {request.path}: {safe_msg}")
     traceback.print_exc()
-    return jsonify({"error": f"Internal server error: {str(err)}"}), 500
+    return jsonify({"error": f"Internal server error: {safe_msg}"}), 500
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -75,10 +76,13 @@ def after_request_perf(response):
 
 from database import (
     get_db_connection,
+    get_direct_db_connection,
     is_postgres_configured,
     get_active_db_engine,
     test_database_connection,
-    close_request_db_connection
+    close_request_db_connection,
+    validate_database_config,
+    _redact_dsn,
 )
 
 @app.teardown_appcontext
@@ -536,6 +540,7 @@ def _ensure_postgres_schema(conn):
 
 def init_db():
     if is_postgres_configured():
+        _, cfg_msg = validate_database_config()
         try:
             conn = get_db_connection()
             cursor = conn.cursor()
@@ -543,22 +548,23 @@ def init_db():
             cursor.execute("SELECT id, firebase_uid FROM users LIMIT 1;")
             cursor.execute("SELECT id FROM departments LIMIT 1;")
             conn.close()
-            print("[OK] HealthPulse active database engine: PostgreSQL")
+            print(f"[OK] HealthPulse active database engine: PostgreSQL ({cfg_msg})")
             return
         except Exception as e:
-            print(f"[INFO] Initializing missing PostgreSQL schema/columns: {e}")
+            print(f"[INFO] Initializing missing PostgreSQL schema/columns: {_redact_dsn(e)}")
             try:
-                conn = get_db_connection()
+                # Use direct unpooled connection (DATABASE_URL_UNPOOLED) for DDL/migrations
+                conn = get_direct_db_connection()
                 _ensure_postgres_schema(conn)
                 conn.close()
                 print("[OK] HealthPulse PostgreSQL schema verified/initialized.")
             except Exception as init_err:
-                print(f"[WARN] PostgreSQL auto-init notice: {init_err}")
+                print(f"[WARN] PostgreSQL auto-init notice: {_redact_dsn(init_err)}")
             return
 
-    if os.getenv("VERCEL"):
-        # On Vercel serverless, PostgreSQL is required; never touch read-only local SQLite
-        print("[WARN] PostgreSQL URL env var not configured on Vercel; skipping SQLite init.")
+    if os.getenv("VERCEL") or os.getenv("FLASK_ENV", "").lower() == "production":
+        _, cfg_msg = validate_database_config()
+        print(f"[CONFIG ERROR] {cfg_msg}")
         return
 
     conn = get_db_connection()

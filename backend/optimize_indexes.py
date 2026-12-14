@@ -5,7 +5,7 @@ import psycopg2
 backend_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, backend_dir)
 
-from database import DATABASE_URL, is_postgres_configured, SQLITE_DB_FILE
+from database import get_direct_db_connection, is_postgres_configured, SQLITE_DB_FILE
 import sqlite3
 
 INDEXES_TO_CREATE = [
@@ -34,8 +34,8 @@ INDEXES_TO_CREATE = [
 def apply_indexes():
     print("=== Optimizing Database Indexes ===")
     if is_postgres_configured():
-        print(f"Connecting to PostgreSQL...")
-        conn = psycopg2.connect(DATABASE_URL)
+        print("Connecting to PostgreSQL...")
+        conn = get_direct_db_connection()
         cur = conn.cursor()
         for idx_name, table, cols in INDEXES_TO_CREATE:
             sql = f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table} {cols};"

@@ -21,6 +21,14 @@ except ImportError:
 
 from urllib.parse import quote_plus
 
+def _redact_dsn(text):
+    """Redacts any embedded credentials or full Postgres DSNs from error messages and logs."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"postgres(?:ql)?://[^\s'\"`]+", "postgresql://[REDACTED]", str(text))
+    return cleaned
+
+
 def _normalize_postgres_dsn(raw_url):
     """Normalizes postgres:// -> postgresql:// and ensures sslmode=require for Neon hosts."""
     url = (raw_url or "").strip()
@@ -34,42 +42,111 @@ def _normalize_postgres_dsn(raw_url):
     return url
 
 
-def _get_postgres_dsn_candidates():
-    """Returns ordered list of configured PostgreSQL DSNs (pooled first, then unpooled fallbacks)."""
-    raw_vars = [
-        os.getenv("DATABASE_URL"),
-        os.getenv("POSTGRES_URL"),
-        os.getenv("DATABASE_URL_UNPOOLED"),
-        os.getenv("POSTGRES_URL_NON_POOLING"),
-        os.getenv("POSTGRES_PRISMA_URL"),
-        os.getenv("NEON_DATABASE_URL"),
-    ]
-    candidates = []
-    for val in raw_vars:
-        norm = _normalize_postgres_dsn(val)
-        if norm and (norm.startswith("postgresql://") or norm.startswith("postgres://")) and norm not in candidates:
-            candidates.append(norm)
+def _get_postgres_dsn_entries(direct=False):
+    """
+    Returns ordered list of (env_var_name, normalized_dsn) pairs.
+    - Runtime queries (direct=False): DATABASE_URL primary, POSTGRES_URL fallback, then unpooled fallbacks.
+    - Direct operations / migrations (direct=True): DATABASE_URL_UNPOOLED primary, then pooled fallbacks.
+    """
+    if direct:
+        primary_keys = [
+            "DATABASE_URL_UNPOOLED",
+            "POSTGRES_URL_NON_POOLING",
+            "DATABASE_URL",
+            "POSTGRES_URL",
+            "POSTGRES_PRISMA_URL",
+            "NEON_DATABASE_URL",
+        ]
+        suffixes = ("_DATABASE_URL_UNPOOLED", "_POSTGRES_URL_NON_POOLING", "_DATABASE_URL", "_POSTGRES_URL")
+    else:
+        primary_keys = [
+            "DATABASE_URL",
+            "POSTGRES_URL",
+            "DATABASE_URL_UNPOOLED",
+            "POSTGRES_URL_NON_POOLING",
+            "POSTGRES_PRISMA_URL",
+            "NEON_DATABASE_URL",
+        ]
+        suffixes = ("_DATABASE_URL", "_POSTGRES_URL", "_DATABASE_URL_UNPOOLED", "_POSTGRES_URL_NON_POOLING")
 
-    # Fallback if only individual PG* variables were injected
-    if not candidates and os.getenv("PGHOST") and os.getenv("PGUSER") and os.getenv("PGDATABASE"):
-        pg_user = quote_plus(os.getenv("PGUSER", ""))
-        pg_pass = quote_plus(os.getenv("PGPASSWORD", ""))
-        pg_host = os.getenv("PGHOST", "").strip()
-        pg_port = os.getenv("PGPORT", "5432").strip() or "5432"
-        pg_db = os.getenv("PGDATABASE", "").strip()
-        auth = f"{pg_user}:{pg_pass}@" if pg_pass else f"{pg_user}@"
-        pg_url = _normalize_postgres_dsn(f"postgresql://{auth}{pg_host}:{pg_port}/{pg_db}")
-        if pg_url:
-            candidates.append(pg_url)
-    return candidates
+    entries = []
+    seen_urls = set()
+
+    def _add_candidate(name, raw_val):
+        norm = _normalize_postgres_dsn(raw_val)
+        if norm and norm.startswith("postgresql://") and norm not in seen_urls:
+            seen_urls.add(norm)
+            entries.append((name, norm))
+
+    for key in primary_keys:
+        _add_candidate(key, os.getenv(key))
+
+    # Support custom-prefixed Vercel Storage / Neon integration env vars (e.g. STORAGE_DATABASE_URL)
+    for suffix in suffixes:
+        for env_key in sorted(os.environ.keys()):
+            if env_key.endswith(suffix) and env_key not in primary_keys:
+                _add_candidate(env_key, os.getenv(env_key))
+
+    # Fallback if only discrete PG* / POSTGRES_* host/user/db variables were injected
+    if not entries:
+        pg_host = (os.getenv("PGHOST_UNPOOLED") if direct else None) or os.getenv("PGHOST") or os.getenv("POSTGRES_HOST")
+        pg_user = os.getenv("PGUSER") or os.getenv("POSTGRES_USER")
+        pg_pass = os.getenv("PGPASSWORD") or os.getenv("POSTGRES_PASSWORD") or ""
+        pg_db = os.getenv("PGDATABASE") or os.getenv("POSTGRES_DATABASE")
+        pg_port = (os.getenv("PGPORT") or "5432").strip() or "5432"
+        if pg_host and pg_user and pg_db:
+            auth = f"{quote_plus(pg_user)}:{quote_plus(pg_pass)}@" if pg_pass else f"{quote_plus(pg_user)}@"
+            pg_url = _normalize_postgres_dsn(f"postgresql://{auth}{pg_host.strip()}:{pg_port}/{pg_db.strip()}")
+            if pg_url:
+                entries.append(("PGHOST/PGUSER/PGDATABASE", pg_url))
+
+    return entries
 
 
-def _resolve_database_url():
-    candidates = _get_postgres_dsn_candidates()
-    return candidates[0] if candidates else ""
+def _get_postgres_dsn_candidates(direct=False):
+    """Returns ordered list of configured PostgreSQL DSNs."""
+    return [dsn for _, dsn in _get_postgres_dsn_entries(direct=direct)]
 
 
-DATABASE_URL = _resolve_database_url()
+def _resolve_database_url(direct=False):
+    entries = _get_postgres_dsn_entries(direct=direct)
+    return entries[0][1] if entries else ""
+
+
+def get_database_config_status():
+    """Returns safe non-secret diagnostic details about database environment variable configuration."""
+    runtime_entries = _get_postgres_dsn_entries(direct=False)
+    direct_entries = _get_postgres_dsn_entries(direct=True)
+    return {
+        "configured": bool(runtime_entries),
+        "active_env_var": runtime_entries[0][0] if runtime_entries else None,
+        "direct_env_var": direct_entries[0][0] if direct_entries else None,
+        "database_url_set": bool((os.getenv("DATABASE_URL") or "").strip()),
+        "postgres_url_fallback_set": bool((os.getenv("POSTGRES_URL") or "").strip()),
+        "database_url_unpooled_set": bool((os.getenv("DATABASE_URL_UNPOOLED") or "").strip()),
+        "expected_env_vars": {
+            "primary": "DATABASE_URL",
+            "fallback": "POSTGRES_URL",
+            "direct": "DATABASE_URL_UNPOOLED",
+        },
+    }
+
+
+def validate_database_config():
+    """Validates PostgreSQL configuration and returns (is_valid, message)."""
+    status = get_database_config_status()
+    if status["configured"]:
+        return True, f"PostgreSQL configured via {status['active_env_var']}."
+    msg = (
+        "Missing PostgreSQL database URL in environment variables. "
+        "Expected primary variable: DATABASE_URL (with POSTGRES_URL as fallback, "
+        "and DATABASE_URL_UNPOOLED for direct migrations). "
+        "On Vercel, verify Project Settings -> Environment Variables are enabled for Production and redeploy."
+    )
+    return False, msg
+
+
+DATABASE_URL = _resolve_database_url(direct=False)
 SQLITE_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patients.db")
 
 # Optional psycopg2 import
@@ -377,16 +454,16 @@ def close_request_db_connection(exception=None):
         pass
 
 
-def _connect_postgres_dsn():
+def _connect_postgres_dsn(direct=False):
     """
-    Connects to PostgreSQL across configured DSN candidates (pooled -> unpooled),
-    automatically retrying without channel_binding if container libpq rejects it.
+    Connects to PostgreSQL across configured DSN candidates (pooled primary for runtime,
+    unpooled primary when direct=True for migrations/DDL), retrying without channel_binding
+    if container libpq rejects it.
     """
-    candidates = _get_postgres_dsn_candidates()
+    candidates = _get_postgres_dsn_candidates(direct=direct)
     if not candidates:
-        raise RuntimeError(
-            "PostgreSQL DATABASE_URL / POSTGRES_URL / DATABASE_URL_UNPOOLED is not configured."
-        )
+        _, msg = validate_database_config()
+        raise RuntimeError(msg)
 
     last_err = None
     for dsn in candidates:
@@ -404,12 +481,36 @@ def _connect_postgres_dsn():
     raise last_err
 
 
+def get_direct_db_connection():
+    """
+    Returns a direct non-pooled PostgreSQL connection preferring DATABASE_URL_UNPOOLED
+    (suitable for schema initialization, migrations, and index creation), falling back to
+    DATABASE_URL / POSTGRES_URL or local SQLite in non-Vercel development.
+    """
+    if is_postgres_configured():
+        if not PSYCOPG2_AVAILABLE:
+            raise RuntimeError(
+                "PostgreSQL is configured, but 'psycopg2' is not installed. Run: pip install psycopg2-binary"
+            )
+        try:
+            raw_conn = _connect_postgres_dsn(direct=True)
+            return PostgresConnectionWrapper(raw_conn, pool=None)
+        except Exception as e:
+            raise ConnectionError(f"Failed to establish direct PostgreSQL connection: {_redact_dsn(e)}")
+    if os.getenv("VERCEL"):
+        _, msg = validate_database_config()
+        raise RuntimeError(msg)
+    conn = sqlite3.connect(SQLITE_DB_FILE)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def get_db_connection():
     """
     Returns an active database connection:
-    - If PostgreSQL is configured, borrows an existing warm connection from ThreadedConnectionPool
-      (or opens a clean per-request connection on Vercel serverless to avoid frozen sockets).
-    - Otherwise connects to SQLite patients.db (disallowed on read-only Vercel serverless).
+    - If PostgreSQL is configured, uses DATABASE_URL (with POSTGRES_URL fallback),
+      borrowing from ThreadedConnectionPool locally or a request-scoped connection on Vercel.
+    - Otherwise connects to SQLite patients.db (disallowed on Vercel serverless).
     """
     if is_postgres_configured():
         if not PSYCOPG2_AVAILABLE:
@@ -443,35 +544,38 @@ def get_db_connection():
                     cached = getattr(g, "_hp_pg_conn", None)
                     if cached is not None and cached.closed == 0:
                         return PostgresConnectionWrapper(cached, pool=None, request_scoped=True)
-                    raw_conn = _connect_postgres_dsn()
+                    raw_conn = _connect_postgres_dsn(direct=False)
                     g._hp_pg_conn = raw_conn
                     return PostgresConnectionWrapper(raw_conn, pool=None, request_scoped=True)
             except Exception:
                 pass
         try:
-            raw_conn = _connect_postgres_dsn()
+            raw_conn = _connect_postgres_dsn(direct=False)
             return PostgresConnectionWrapper(raw_conn, pool=None)
         except Exception as e:
             raise ConnectionError(
-                f"Failed to connect to PostgreSQL database: {e}. "
-                "Please ensure DATABASE_URL / POSTGRES_URL is set and Neon PostgreSQL is accessible."
+                f"Failed to connect to PostgreSQL database: {_redact_dsn(e)}. "
+                "Verify DATABASE_URL (or POSTGRES_URL fallback) is configured and Neon PostgreSQL is accessible."
             )
     else:
         if os.getenv("VERCEL"):
-            raise RuntimeError(
-                "PostgreSQL DATABASE_URL / POSTGRES_URL is not configured in Vercel environment variables."
-            )
+            _, msg = validate_database_config()
+            raise RuntimeError(msg)
         conn = sqlite3.connect(SQLITE_DB_FILE)
         conn.row_factory = sqlite3.Row
         return conn
 
 
 def test_database_connection():
-    """Tests the configured database connection and returns diagnostic info."""
+    """Tests the configured database connection and returns non-sensitive diagnostic info."""
     engine = get_active_db_engine()
+    cfg = get_database_config_status()
     result = {
         "engine": engine,
-        "database_url_configured": bool(is_postgres_configured()),
+        "database_url_configured": cfg["configured"],
+        "active_env_var": cfg["active_env_var"],
+        "unpooled_configured": cfg["database_url_unpooled_set"],
+        "expected_env_vars": cfg["expected_env_vars"],
         "connected": False,
         "error": None,
         "details": {}
@@ -497,6 +601,6 @@ def test_database_connection():
         result["connected"] = True
         conn.close()
     except Exception as e:
-        result["error"] = str(e)
+        result["error"] = _redact_dsn(e)
 
     return result

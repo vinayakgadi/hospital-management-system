@@ -8,10 +8,13 @@ import os
 import sys
 
 def migrate_postgres():
-    import psycopg2
-    DATABASE_URL = os.environ.get('DATABASE_URL', 'postgresql://neondb_owner:npg_YaMrz8bSXiv4@ep-billowing-band-b54bdfgd-pooler.c-7.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require')
-    print("Connecting to PostgreSQL...")
-    conn = psycopg2.connect(DATABASE_URL)
+    from database import get_direct_db_connection, is_postgres_configured, validate_database_config
+    if not is_postgres_configured():
+        _, msg = validate_database_config()
+        raise RuntimeError(msg)
+    print("Connecting directly to PostgreSQL...")
+    conn_wrapper = get_direct_db_connection()
+    conn = getattr(conn_wrapper, "raw_conn", conn_wrapper)
     cur = conn.cursor()
 
     # 1. Add missing columns to patients table
